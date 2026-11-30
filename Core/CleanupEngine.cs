@@ -156,6 +156,44 @@ namespace ZKAttendanceCleaner.Core
             return list;
         }
 
+        /// <summary>把每台已启用设备的时间校准为本机时间，返回结果说明。</summary>
+        public static string SyncAllDeviceTime(IList<Device> devices, Action<string> log)
+        {
+            int ok = 0, fail = 0;
+            foreach (var device in devices)
+            {
+                if (!device.Enabled) continue;
+                var result = ZkDevice.RunSta(() =>
+                {
+                    ZkDevice dev = null;
+                    try
+                    {
+                        dev = new ZkDevice();
+                        if (!dev.Connect(device.Ip, device.Port, device.CommPassword))
+                            return "连接失败，错误码=" + dev.LastErrorCode;
+                        string msg;
+                        return dev.SyncTime(out msg) ? msg : msg;
+                    }
+                    catch (Exception ex)
+                    {
+                        return "异常：" + ex.Message;
+                    }
+                    finally
+                    {
+                        if (dev != null) dev.Dispose();
+                    }
+                });
+
+                bool success = result.StartsWith("设备时间已同步");
+                if (success) ok++; else fail++;
+                device.State = result;
+                var line = device.Ip + " " + result;
+                if (log != null) log(line);
+                Logger.Info("[校时] " + line);
+            }
+            return "设备校时完成：成功 " + ok + " 台，失败 " + fail + " 台";
+        }
+
         /// <summary>保存一份 CSV 结果，方便 HR 留档。</summary>
         public static string ExportCsv(IEnumerable<CleanLogItem> items)
         {
@@ -168,7 +206,7 @@ namespace ZKAttendanceCleaner.Core
                 sb.AppendFormat("{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},\"{5}\"\r\n",
                     i.Time, i.Device, i.EmpId, i.Name, i.Result, i.Message.Replace("\"", "'"));
             }
-            File.WriteAllText(file, sb.ToString(), Encoding.UTF8);
+            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
             return file;
         }
     }

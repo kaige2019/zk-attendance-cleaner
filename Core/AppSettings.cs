@@ -18,7 +18,10 @@ namespace ZKAttendanceCleaner.Core
         public string ExcelPath { get; set; } = "";
 
         public bool AutoDeleteEnabled { get; set; }
-        public string AutoDeleteTime { get; set; } = "18:00";
+        /// <summary>每天自动执行的时间，默认 19:00（先同步设备时间，再删除离职人员）。</summary>
+        public string AutoDeleteTime { get; set; } = "19:00";
+        /// <summary>每日任务是否同步设备时间。</summary>
+        public bool AutoSyncDeviceTime { get; set; } = true;
         /// <summary>Daily=每天定时；Once=指定日期时间执行一次。</summary>
         public string AutoDeleteMode { get; set; } = "Daily";
         /// <summary>指定执行日期，格式 yyyy-MM-dd（仅 Once 模式使用）。</summary>

@@ -125,7 +125,7 @@ namespace ZKAttendanceCleaner
                 sb.AppendLine("登记号,姓名,权限,启用");
                 foreach (var u in _users)
                     sb.AppendLine(string.Join(",", u.EnrollNumber, "\"" + (u.Name ?? "").Replace("\"", "'") + "\"", u.Privilege, u.Enabled ? "是" : "否"));
-                File.WriteAllText(dlg.FileName, sb.ToString(), Encoding.UTF8);
+                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
                 MessageBox.Show("已导出：" + dlg.FileName);
             }
         }

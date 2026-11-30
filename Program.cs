@@ -60,6 +60,11 @@ namespace ZKAttendanceCleaner
                 }
 
                 var items = new List<CleanLogItem>();
+                if (settings.AutoSyncDeviceTime)
+                {
+                    var syncText = CleanupEngine.SyncAllDeviceTime(devices, line => Logger.Info(line));
+                    Logger.Info(syncText);
+                }
                 var summary = CleanupEngine.Run(devices, staff, settings, i => { lock (items) items.Add(i); });
                 Logger.Info("静默模式结果：" + summary.Describe());
                 if (items.Count > 0)

@@ -128,6 +128,33 @@ namespace ZKAttendanceCleaner.Core
             }
         }
 
+        /// <summary>把设备时间同步为本机当前时间，并读回校验。</summary>
+        public bool SyncTime(out string message)
+        {
+            message = "";
+            if (!_connected) { message = "未连接"; return false; }
+            try
+            {
+                if (!_zk.SetDeviceTime(_machine))
+                {
+                    int code = 0;
+                    _zk.GetLastError(ref code);
+                    LastErrorCode = code;
+                    message = "设置时间失败，错误码=" + code;
+                    return false;
+                }
+                int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+                _zk.GetDeviceTime(_machine, ref y, ref mo, ref d, ref h, ref mi, ref s);
+                message = string.Format("设备时间已同步：{0:0000}-{1:00}-{2:00} {3:00}:{4:00}:{5:00}", y, mo, d, h, mi, s);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "同步时间异常：" + ex.Message;
+                return false;
+            }
+        }
+
         /// <summary>清空设备上的考勤记录（打卡流水）。</summary>
         public bool ClearAttLog(out string message)
         {

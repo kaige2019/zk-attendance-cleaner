@@ -98,7 +98,7 @@ namespace ZKAttendanceCleaner.Core
                                     sb.AppendLine("登记号,验证方式,进出状态,时间,工作代码");
                                     foreach (var l in logs)
                                         sb.AppendLine(string.Join(",", l.EnrollNumber, l.VerifyMode, l.InOutMode, l.TimeText, l.WorkCode));
-                                    File.WriteAllText(Path.Combine(devDir, "attlog.csv"), sb.ToString(), Encoding.UTF8);
+                                    File.WriteAllText(Path.Combine(devDir, "attlog.csv"), sb.ToString(), new UTF8Encoding(true));
                                 }
                                 if (!string.IsNullOrEmpty(msg)) Logger.Warn(dev.Ip + " 考勤记录：" + msg);
                             }

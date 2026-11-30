@@ -36,9 +36,9 @@ namespace ZKAttendanceCleaner
         private Button btnTestDb, btnLoadDb, btnBrowseExcel, btnLoadExcel, btnSaveSource;
 
         // 执行页
-        private CheckBox chkAuto, chkByEnroll, chkAllDevices;
+        private CheckBox chkAuto, chkByEnroll, chkAllDevices, chkSyncTime;
         private DateTimePicker dtpAutoTime;
-        private Button btnRunNow, btnExportCsv, btnRegisterTask, btnRemoveTask;
+        private Button btnRunNow, btnExportCsv, btnRegisterTask;
         private Label lblTaskState;
         private DataGridView dgvResult;
 
@@ -68,7 +68,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.3.1";
+            Text = "中控考勤门禁批量管理工具 v2.3.2";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1120, 740);
             MinimumSize = new Size(900, 600);
@@ -268,7 +268,9 @@ namespace ZKAttendanceCleaner
             opt.Controls.Add(chkAllDevices);
             chkByEnroll = new CheckBox { Text = "按工号删除（推荐，工号=设备登记号）", Checked = true, AutoSize = true, Location = new Point(14, 50) };
             opt.Controls.Add(chkByEnroll);
-            opt.Controls.Add(new Label { Text = "程序内定时在程序运行时生效；计划任务由 Windows 后台触发（每天固定时刻）。", AutoSize = true, Location = new Point(14, 100), ForeColor = Color.DimGray });
+            chkSyncTime = new CheckBox { Text = "执行前同步设备时间（用本机时间校准考勤机）", Checked = true, AutoSize = true, Location = new Point(14, 76) };
+            opt.Controls.Add(chkSyncTime);
+            opt.Controls.Add(new Label { Text = "全自动：程序常开时，每天到点先同步设备时间、再删除离职人员；若到点时程序没开，开机后会补跑一次。", AutoSize = true, Location = new Point(14, 104), ForeColor = Color.DimGray });
 
             chkAuto = new CheckBox { Text = "启用程序内定时", AutoSize = true, Location = new Point(430, 24) };
             opt.Controls.Add(chkAuto);
@@ -287,15 +289,20 @@ namespace ZKAttendanceCleaner
             dtpAutoTime = new DateTimePicker { Format = DateTimePickerFormat.Time, ShowUpDown = true, Width = 96, Location = new Point(630, 78) };
             opt.Controls.Add(dtpAutoTime);
 
-            lblTaskState = new Label { Text = "计划任务：未注册", AutoSize = true, Location = new Point(760, 26), ForeColor = Color.DimGray };
+            lblTaskState = new Label { Text = "每日自动任务：未启用", AutoSize = true, Location = new Point(760, 26), ForeColor = Color.DimGray };
             opt.Controls.Add(lblTaskState);
+            chkAuto.CheckedChanged += (s, e) => { UpdateAutoStateLabel(); SaveSettingsQuiet(); };
+            chkSyncTime.CheckedChanged += (s, e) => { UpdateAutoStateLabel(); SaveSettingsQuiet(); };
+            dtpAutoTime.ValueChanged += (s, e) => { UpdateAutoStateLabel(); SaveSettingsQuiet(); };
+            rbModeDaily.CheckedChanged += (s, e) => SaveSettingsQuiet();
+            rbModeOnce.CheckedChanged += (s, e) => SaveSettingsQuiet();
+            dtpAutoDate.ValueChanged += (s, e) => SaveSettingsQuiet();
 
             var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
             btnRunNow = MakeButton("立即执行清理", 120, 30, BtnRunNow_Click);
             btnExportCsv = MakeButton("导出结果 CSV", 110, 30, BtnExportCsv_Click);
-            btnRegisterTask = MakeButton("注册 Windows 计划任务", 160, 30, BtnRegisterTask_Click);
-            btnRemoveTask = MakeButton("取消计划任务", 120, 30, BtnRemoveTask_Click);
-            btnRow.Controls.AddRange(new Control[] { btnRunNow, btnExportCsv, btnRegisterTask, btnRemoveTask });
+            btnRegisterTask = MakeButton("同步全部设备时间", 140, 30, BtnSyncAllTime_Click);
+            btnRow.Controls.AddRange(new Control[] { btnRunNow, btnExportCsv, btnRegisterTask });
 
             dgvResult = new DataGridView
             {
@@ -782,7 +789,9 @@ namespace ZKAttendanceCleaner
             txtDbPwd.Text = _settings.DbPassword;
             txtExcelPath.Text = _settings.ExcelPath;
             chkAuto.Checked = _settings.AutoDeleteEnabled;
+            chkSyncTime.Checked = _settings.AutoSyncDeviceTime;
             chkByEnroll.Checked = _settings.DeleteByEnrollNumber;
+            dtpAutoTime.Value = DateTime.Today.AddHours(19);
             try
             {
                 var t = DateTime.ParseExact(_settings.AutoDeleteTime, "HH:mm", null);
@@ -808,8 +817,22 @@ namespace ZKAttendanceCleaner
             txtUpdateToken.Text = _settings.UpdateToken;
             lblUpdateVersion.Text = "当前版本：v" + FormatVersion(UpdateService.LocalVersion);
 
-            if (TaskSchedulerHelper.Exists(TaskSchedulerHelper.DefaultTaskName))
-                lblTaskState.Text = "计划任务：已注册（" + TaskSchedulerHelper.DefaultTaskName + "）";
+            UpdateAutoStateLabel();
+        }
+
+        private void UpdateAutoStateLabel()
+        {
+            if (lblTaskState == null || chkAuto == null) return;
+            if (chkAuto.Checked)
+            {
+                lblTaskState.Text = "每日自动：" + dtpAutoTime.Value.ToString("HH:mm") + (chkSyncTime.Checked ? "（校时 + 删人）" : "（仅删人）");
+                lblTaskState.ForeColor = Color.ForestGreen;
+            }
+            else
+            {
+                lblTaskState.Text = "每日自动任务：未启用";
+                lblTaskState.ForeColor = Color.DimGray;
+            }
         }
 
         private void SaveSettingsFromUi()
@@ -820,6 +843,7 @@ namespace ZKAttendanceCleaner
             _settings.DbPassword = txtDbPwd.Text;
             _settings.ExcelPath = txtExcelPath.Text.Trim();
             _settings.AutoDeleteEnabled = chkAuto.Checked;
+            _settings.AutoSyncDeviceTime = chkSyncTime.Checked;
             _settings.AutoDeleteTime = dtpAutoTime.Value.ToString("HH:mm");
             if (rbModeOnce != null)
             {
@@ -833,6 +857,12 @@ namespace ZKAttendanceCleaner
             int timeout;
             _settings.ScanTimeoutMs = int.TryParse(txtScanTimeout.Text, out timeout) && timeout > 0 ? timeout : 300;
             _settings.Save();
+        }
+
+        private void SaveSettingsQuiet()
+        {
+            try { SaveSettingsFromUi(); }
+            catch (Exception ex) { Logger.Warn("保存配置失败：" + ex.Message); }
         }
 
         private void RefreshDeviceGrid()
@@ -1184,12 +1214,19 @@ namespace ZKAttendanceCleaner
             {
                 try
                 {
+                    string syncSummary = null;
+                    if (automatic && _settings.AutoSyncDeviceTime)
+                        syncSummary = CleanupEngine.SyncAllDeviceTime(devices, line => Logger.Info(line));
+
                     var summary = CleanupEngine.Run(devices, staff, _settings, item =>
                         SafeInvoke(() => _results.Add(item)));
                     SafeInvoke(() =>
                     {
                         var csv = _results.Count > 0 ? CleanupEngine.ExportCsv(_results) : "";
-                        MessageBox.Show(summary.Describe() + (csv.Length > 0 ? "\n\n明细已导出：\n" + csv : ""), "执行完成");
+                        var text = (syncSummary != null ? syncSummary + "\n\n" : "") + summary.Describe() +
+                                   (csv.Length > 0 ? "\n\n明细已导出：\n" + csv : "");
+                        if (automatic) Logger.Info("自动任务完成：" + text.Replace("\n", " "));
+                        else MessageBox.Show(text, "执行完成");
                     });
                 }
                 catch (Exception ex)
@@ -1205,6 +1242,37 @@ namespace ZKAttendanceCleaner
                         SetRunButtons(true);
                         dgvDevices.Refresh();
                     });
+                }
+            });
+        }
+
+        private void BtnSyncAllTime_Click(object sender, EventArgs e)
+        {
+            SaveSettingsFromUi();
+            dgvDevices.EndEdit();
+            var devices = CleanupEngine.EnabledDevices(_devices);
+            if (devices.Count == 0) { MessageBox.Show("没有启用的设备"); return; }
+            if (MessageBox.Show("将把本机当前时间（" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "）写入 " + devices.Count + " 台设备，是否继续？",
+                "同步设备时间", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+
+            if (_busy) return;
+            _busy = true;
+            SetRunButtons(false);
+            Task.Run(() =>
+            {
+                try
+                {
+                    var text = CleanupEngine.SyncAllDeviceTime(devices, line => Logger.Info(line));
+                    SafeInvoke(() =>
+                    {
+                        MessageBox.Show(text, "同步设备时间");
+                        dgvDevices.Refresh();
+                    });
+                }
+                finally
+                {
+                    _busy = false;
+                    SafeInvoke(() => SetRunButtons(true));
                 }
             });
         }
@@ -1226,27 +1294,8 @@ namespace ZKAttendanceCleaner
 
         private void BtnRegisterTask_Click(object sender, EventArgs e)
         {
-            SaveSettingsFromUi();
-            string message;
-            bool once = string.Equals(_settings.AutoDeleteMode, "Once", StringComparison.OrdinalIgnoreCase);
-            bool ok = once
-                ? TaskSchedulerHelper.RegisterOnce(_settings.AutoDeleteDate, _settings.AutoDeleteTime, TaskSchedulerHelper.DefaultTaskName, out message)
-                : TaskSchedulerHelper.Register(_settings.AutoDeleteTime, TaskSchedulerHelper.DefaultTaskName, out message);
-            Logger.Info("注册计划任务：" + message);
-            lblTaskState.Text = ok
-                ? (once ? "计划任务：已注册（" + _settings.AutoDeleteDate + " " + _settings.AutoDeleteTime + " 执行一次）"
-                        : "计划任务：已注册（每天 " + _settings.AutoDeleteTime + "）")
-                : "计划任务：注册失败";
-            MessageBox.Show(message + "\n\n提示：计划任务以当前 Windows 账号运行，会调用 exe 的 /silent 静默模式，配置文件与设备列表需保存在同一目录。");
-        }
-
-        private void BtnRemoveTask_Click(object sender, EventArgs e)
-        {
-            string message;
-            bool ok = TaskSchedulerHelper.Unregister(TaskSchedulerHelper.DefaultTaskName, out message);
-            Logger.Info("取消计划任务：" + message);
-            lblTaskState.Text = ok ? "计划任务：未注册" : "计划任务：取消失败";
-            MessageBox.Show(message);
+            // 已弃用：按要求不再使用 Windows 计划任务，改由程序内每日定时执行
+            BtnSyncAllTime_Click(sender, e);
         }
 
         private void TimerAuto_Tick(object sender, EventArgs e)
@@ -1267,9 +1316,12 @@ namespace ZKAttendanceCleaner
                 return;
             }
 
-            if (now.Hour != target.Hour || now.Minute != target.Minute) return;
+            // 每天：到点执行；若到点时程序没开（例如 19:00 电脑关机），当天稍后启动也会补跑一次
+            var todayAt = now.Date.AddHours(target.Hour).AddMinutes(target.Minute);
+            if (now < todayAt) return;
             if (_settings.LastAutoRunDate.StartsWith(now.ToString("yyyy-MM-dd"))) return;
-            Logger.Info("触发每日定时任务：" + target.ToString("HH:mm"));
+            Logger.Info("触发每日定时任务：" + target.ToString("HH:mm") + "（校时 + 删除离职人员）");
+            UpdateAutoStateLabel();
             ExecuteCleanup(true);
         }
 

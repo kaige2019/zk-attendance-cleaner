@@ -182,13 +182,21 @@ namespace ZKAttendanceCleaner.Core
         public static string ReadAllTextSmart(string path)
         {
             var bytes = File.ReadAllBytes(path);
+            // 带 BOM 的 UTF-8 / UTF-16 直接按对应编码读
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                return new UTF8Encoding(false).GetString(bytes, 3, bytes.Length - 3);
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+
+            // 先按严格 UTF-8 解；失败说明是 ANSI/GBK（Excel 另存 CSV 常见），再用 936 解
             try
             {
-                return new UTF8Encoding(false).GetString(bytes);
+                return new UTF8Encoding(false, true).GetString(bytes);
             }
-            catch
+            catch (DecoderFallbackException)
             {
-                return Encoding.Default.GetString(bytes);
+                try { return Encoding.GetEncoding(936).GetString(bytes); }
+                catch { return Encoding.Default.GetString(bytes); }
             }
         }
 
