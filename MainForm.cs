@@ -68,7 +68,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.3.2";
+            Text = "中控考勤门禁批量管理工具 v2.3.3";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1120, 740);
             MinimumSize = new Size(900, 600);
@@ -1345,6 +1345,7 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
 
 
 

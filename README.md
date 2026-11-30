@@ -38,7 +38,7 @@ ZKAttendanceCleaner/
 │  ├─ CleanupEngine.cs         删除流程与结果汇总
 │  ├─ BackupService.cs         备份/恢复（配置 + 设备人员清单）
 │  ├─ UpdateService.cs         GitHub Release 检查与下载
-│  ├─ TaskSchedulerHelper.cs   schtasks 注册/取消
+│  ├─ TaskSchedulerHelper.cs   schtasks 注册/取消（v2.3.2 起界面已不用，仅保留 /silent 兼容）
 │  └─ Logger.cs                日志
 ├─ lib/Interop.zkemkeeper.dll  ZKTeco SDK 的 .NET 互操作程序集
 └─ ZKAttendanceCleaner.csproj

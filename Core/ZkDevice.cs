@@ -87,7 +87,7 @@ namespace ZKAttendanceCleaner.Core
             {
                 var u = new ZkUser();
                 u.EnrollNumber = enroll;
-                u.Name = FixNameEncoding(name);
+                u.Name = SanitizeName(FixNameEncoding(name));
                 u.Password = pwd;
                 u.Privilege = privilege;
                 u.Enabled = enabled;
@@ -126,6 +126,22 @@ namespace ZKAttendanceCleaner.Core
             {
                 return name;
             }
+        }
+
+        /// <summary>
+        /// 设备返回的姓名字段后面常带残留字节（解码后表现为 \0 之后一堆乱码字符），
+        /// 统一在第一个控制字符处截断，避免清单/CSV 里出现尾巴乱码。
+        /// </summary>
+        public static string SanitizeName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            var sb = new StringBuilder(name.Length);
+            foreach (var ch in name)
+            {
+                if (ch < 0x20 || ch == 0x7F) break;
+                sb.Append(ch);
+            }
+            return sb.ToString().Trim();
         }
 
         /// <summary>把设备时间同步为本机当前时间，并读回校验。</summary>
