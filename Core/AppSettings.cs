@@ -1,0 +1,124 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Xml.Serialization;
+
+namespace ZKAttendanceCleaner.Core
+{
+    /// <summary>应用配置（settings.xml）。密码类字段用 RSA 加密后保存。</summary>
+    [Serializable]
+    public class AppSettings
+    {
+        public string DbServer { get; set; } = "";
+        public string DbUser { get; set; } = "";
+        public string DbPasswordCipher { get; set; } = "";
+        public string DbName { get; set; } = "";
+
+        public string ExcelPath { get; set; } = "";
+
+        public bool AutoDeleteEnabled { get; set; }
+        public string AutoDeleteTime { get; set; } = "18:00";
+        public string LastAutoRunDate { get; set; } = "";
+
+        /// <summary>true=按登记号(工号)删除；false=按卡号删除（兼容老设备数据）。</summary>
+        public bool DeleteByEnrollNumber { get; set; } = true;
+
+        /// <summary>删除时需要携带的 backup number，12 = 删除该用户全部登记数据。</summary>
+        public int BackupNumber { get; set; } = 12;
+
+        /// <summary>扫描网段前缀，如 192.168.1.</summary>
+        public string ScanPrefix { get; set; } = "";
+
+        public int ScanTimeoutMs { get; set; } = 300;
+
+        [XmlIgnore] public string DbPassword
+        {
+            get { return Crypto.DecryptSafe(DbPasswordCipher); }
+            set { DbPasswordCipher = Crypto.Encrypt(value); }
+        }
+
+        public static string DefaultPath
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "settings.xml"); }
+        }
+
+        public static AppSettings Load(string path = null)
+        {
+            path = path ?? DefaultPath;
+            if (!File.Exists(path)) return new AppSettings();
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var ser = new XmlSerializer(typeof(AppSettings));
+                    return (AppSettings)ser.Deserialize(fs) ?? new AppSettings();
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("读取配置失败，使用默认值：" + ex.Message);
+                return new AppSettings();
+            }
+        }
+
+        public void Save(string path = null)
+        {
+            path = path ?? DefaultPath;
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                var ser = new XmlSerializer(typeof(AppSettings));
+                ser.Serialize(fs, this);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 保持与原程序一致的加密方式：RSA + 本机用户密钥容器。
+    /// 原程序容器名 "我是一个大帅哥"，此处沿用以便直接迁移旧配置。
+    /// </summary>
+    public static class Crypto
+    {
+        private const string ContainerName = "我是一个大帅哥";
+
+        public static string Encrypt(string plain)
+        {
+            if (string.IsNullOrEmpty(plain)) return "";
+            try
+            {
+                var csp = new CspParameters { KeyContainerName = ContainerName };
+                using (var rsa = new RSACryptoServiceProvider(csp))
+                {
+                    var bytes = Encoding.Default.GetBytes(plain);
+                    return Convert.ToBase64String(rsa.Encrypt(bytes, false));
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("加密失败：" + ex.Message);
+                return "";
+            }
+        }
+
+        public static string Decrypt(string cipher)
+        {
+            if (string.IsNullOrEmpty(cipher)) return "";
+            var csp = new CspParameters { KeyContainerName = ContainerName };
+            using (var rsa = new RSACryptoServiceProvider(csp))
+            {
+                var rgb = Convert.FromBase64String(cipher);
+                return Encoding.Default.GetString(rsa.Decrypt(rgb, false));
+            }
+        }
+
+        public static string DecryptSafe(string cipher)
+        {
+            try { return Decrypt(cipher); }
+            catch (Exception ex)
+            {
+                Logger.Warn("解密失败（可能配置来自其它电脑）：" + ex.Message);
+                return "";
+            }
+        }
+    }
+}
