@@ -34,6 +34,30 @@ namespace ZKAttendanceCleaner.Core
             }
         }
 
+        /// <summary>注册一次性计划任务（指定日期 + 时间执行一次）。</summary>
+        public static bool RegisterOnce(string date, string time, string taskName, out string message)
+        {
+            taskName = string.IsNullOrWhiteSpace(taskName) ? DefaultTaskName : taskName;
+            message = "";
+            try
+            {
+                DateTime day;
+                if (!DateTime.TryParse(date, out day)) throw new Exception("日期格式不正确：" + date);
+                var sd = day.ToString("yyyy/MM/dd");
+                var args = string.Format("/Create /F /TN \"{0}\" /TR \"\\\"{1}\\\" /silent\" /SC ONCE /SD {2} /ST {3} /RL HIGHEST",
+                    taskName, ExePath, sd, time);
+                var output = RunSchTasks(args);
+                message = output.Trim();
+                if (message.Length == 0) message = "已注册一次性计划任务：" + taskName + "，" + sd + " " + time;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "注册失败：" + ex.Message;
+                return false;
+            }
+        }
+
         public static bool Unregister(string taskName, out string message)
         {
             taskName = string.IsNullOrWhiteSpace(taskName) ? DefaultTaskName : taskName;

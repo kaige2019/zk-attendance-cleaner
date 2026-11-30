@@ -19,6 +19,11 @@ namespace ZKAttendanceCleaner.Core
 
         public bool AutoDeleteEnabled { get; set; }
         public string AutoDeleteTime { get; set; } = "18:00";
+        /// <summary>Daily=每天定时；Once=指定日期时间执行一次。</summary>
+        public string AutoDeleteMode { get; set; } = "Daily";
+        /// <summary>指定执行日期，格式 yyyy-MM-dd（仅 Once 模式使用）。</summary>
+        public string AutoDeleteDate { get; set; } = "";
+        /// <summary>上次自动执行时间，格式 yyyy-MM-dd HH:mm。</summary>
         public string LastAutoRunDate { get; set; } = "";
 
         /// <summary>true=按登记号(工号)删除；false=按卡号删除（兼容老设备数据）。</summary>

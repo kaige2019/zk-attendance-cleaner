@@ -87,6 +87,7 @@ namespace ZKAttendanceCleaner.Core
                 var u = new ZkUser();
                 u.EnrollNumber = enroll;
                 u.Name = name;
+                u.Password = pwd;
                 u.Privilege = privilege;
                 u.Enabled = enabled;
                 list.Add(u);
@@ -97,6 +98,122 @@ namespace ZKAttendanceCleaner.Core
                 enabled = false;
             }
             return list;
+        }
+
+        /// <summary>清空设备上的考勤记录（打卡流水）。</summary>
+        public bool ClearAttLog(out string message)
+        {
+            message = "";
+            if (!_connected) { message = "未连接"; return false; }
+            try
+            {
+                bool ok = _zk.ClearGLog(_machine);
+                if (ok) _zk.RefreshData(_machine);
+                else
+                {
+                    int code = 0;
+                    _zk.GetLastError(ref code);
+                    LastErrorCode = code;
+                    message = "SDK 返回失败，错误码=" + code;
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                message = "异常：" + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>逐个删除设备上的全部人员（每个用户走 SSR_DeleteEnrollData 备份号 12）。</summary>
+        public int ClearAllUsers(Action<string> onDeleted, out string message)
+        {
+            message = "";
+            if (!_connected) { message = "未连接"; return 0; }
+            int count = 0;
+            try
+            {
+                var users = ListUsers();
+                foreach (var u in users)
+                {
+                    if (_zk.SSR_DeleteEnrollData(_machine, u.EnrollNumber, 12))
+                    {
+                        count++;
+                        if (onDeleted != null) onDeleted(u.EnrollNumber);
+                    }
+                }
+                _zk.RefreshData(_machine);
+                message = "已删除 " + count + "/" + users.Count + " 人";
+                return count;
+            }
+            catch (Exception ex)
+            {
+                message = "异常：" + ex.Message;
+                return count;
+            }
+        }
+
+        /// <summary>读取设备考勤记录。</summary>
+        public List<ZkAttLog> ReadAttLogs(out string message)
+        {
+            message = "";
+            var list = new List<ZkAttLog>();
+            if (!_connected) { message = "未连接"; return list; }
+
+            try
+            {
+                if (!_zk.ReadGeneralLogData(_machine))
+                {
+                    int code = 0;
+                    _zk.GetLastError(ref code);
+                    message = "读取失败，错误码=" + code;
+                    return list;
+                }
+
+                string enroll = "";
+                int verify = 0, inout = 0, y = 0, m = 0, d = 0, h = 0, mi = 0, s = 0, wc = 0;
+                while (_zk.SSR_GetGeneralLogData(_machine, out enroll, out verify, out inout,
+                    out y, out m, out d, out h, out mi, out s, ref wc))
+                {
+                    var log = new ZkAttLog();
+                    log.EnrollNumber = enroll;
+                    log.VerifyMode = verify;
+                    log.InOutMode = inout;
+                    log.Year = y; log.Month = m; log.Day = d;
+                    log.Hour = h; log.Minute = mi; log.Second = s;
+                    log.WorkCode = wc.ToString();
+                    list.Add(log);
+                }
+            }
+            catch (Exception ex)
+            {
+                message = "异常：" + ex.Message;
+            }
+            return list;
+        }
+
+        /// <summary>把一条人员信息写回设备（姓名/密码/权限/启用），用于恢复。</summary>
+        public bool WriteUser(string enrollNumber, string name, string password, int privilege, bool enabled, out string message)
+        {
+            message = "";
+            if (!_connected) { message = "未连接"; return false; }
+            try
+            {
+                bool ok = _zk.SSR_SetUserInfo(_machine, enrollNumber, name ?? "", password ?? "", privilege, enabled);
+                if (!ok)
+                {
+                    int code = 0;
+                    _zk.GetLastError(ref code);
+                    LastErrorCode = code;
+                    message = "写入失败，错误码=" + code;
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                message = "异常：" + ex.Message;
+                return false;
+            }
         }
 
         public bool DeleteUser(string enrollNumber, int backupNumber, out string message)

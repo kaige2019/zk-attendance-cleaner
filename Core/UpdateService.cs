@@ -6,6 +6,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Security;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -68,10 +69,14 @@ namespace ZKAttendanceCleaner.Core
             return s;
         }
 
+        /// <summary>最近一次 HTTP 请求失败原因（用于界面提示）。</summary>
+        public static string LastHttpError = "";
+
         /// <summary>查询最新 Release；若仓库没有 Release，则回退到最新 tag。</summary>
         public static ReleaseInfo GetLatest(string source, string token)
         {
             var repo = NormalizeRepo(source);
+            LastHttpError = "";
             var json = HttpGet("https://api.github.com/repos/" + repo + "/releases/latest", token, "application/vnd.github+json");
             if (json != null)
             {
@@ -80,19 +85,32 @@ namespace ZKAttendanceCleaner.Core
 
             // 没有 release 时用 tags 兜底
             var tagsJson = HttpGet("https://api.github.com/repos/" + repo + "/tags", token, "application/vnd.github+json");
-            if (tagsJson == null) throw new Exception("无法读取仓库 " + repo + " 的发布信息，请检查升级源或访问令牌");
+            if (tagsJson != null)
+            {
+                var ser = new JavaScriptSerializer();
+                var arr = ser.Deserialize<List<Dictionary<string, object>>>(tagsJson);
+                if (arr == null || arr.Count == 0) throw new Exception("仓库没有任何 tag，无法检查新版本");
 
-            var ser = new JavaScriptSerializer();
-            var arr = ser.Deserialize<List<Dictionary<string, object>>>(tagsJson);
-            if (arr == null || arr.Count == 0) throw new Exception("仓库没有任何 tag，无法检查新版本");
+                var first = arr[0];
+                var info = new ReleaseInfo();
+                info.Tag = Convert.ToString(first["name"]);
+                info.Name = info.Tag;
+                info.Version = ParseVersion(info.Tag);
+                info.Notes = "该版本来自 tag，未附带安装包资产。";
+                return info;
+            }
 
-            var first = arr[0];
-            var info = new ReleaseInfo();
-            info.Tag = Convert.ToString(first["name"]);
-            info.Name = info.Tag;
-            info.Version = ParseVersion(info.Tag);
-            info.Notes = "该版本来自 tag，未附带安装包资产。";
-            return info;
+            throw new Exception("无法读取仓库 " + repo + " 的发布信息" + BuildErrorHint(LastHttpError));
+        }
+
+        private static string BuildErrorHint(string error)
+        {
+            var hint = error ?? "";
+            if (hint.Contains("401") || hint.Contains("403") || hint.Contains("404"))
+                hint += "。私有仓库必须在下方填写有 repo 权限的访问令牌；令牌可在 https://github.com/settings/tokens 创建（勾选 repo）。";
+            else if (hint.Contains("timed out") || hint.Contains("超时") || hint.Contains("无法解析"))
+                hint += "。可能是网络无法访问 api.github.com，请检查代理/防火墙。";
+            return hint.Length > 0 ? "：" + hint : "";
         }
 
         private static ReleaseInfo ParseRelease(string json)
@@ -168,17 +186,76 @@ namespace ZKAttendanceCleaner.Core
             }
             catch (WebException ex)
             {
-                Logger.Warn("请求 " + url + " 失败：" + ex.Message);
+                var status = ex.Response as HttpWebResponse;
+                LastHttpError = status != null
+                    ? "HTTP " + (int)status.StatusCode + " " + status.StatusDescription
+                    : ex.Message;
+                Logger.Warn("请求 " + url + " 失败：" + LastHttpError);
                 return null;
             }
         }
 
+        /// <summary>
+        /// 尝试从本机 Windows 凭据管理器读取已保存的 GitHub 令牌
+        /// （git 使用 HTTPS 推送后通常会留下 target=git:https://github.com 的凭据）。
+        /// 读不到返回空字符串。
+        /// </summary>
+        public static string TryReadWindowsCredential()
+        {
+            try
+            {
+                IntPtr p;
+                if (!CredRead("git:https://github.com", 1, 0, out p)) return "";
+                try
+                {
+                    var c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL));
+                    var buf = new byte[c.CredentialBlobSize];
+                    Marshal.Copy(c.CredentialBlob, buf, 0, buf.Length);
+                    var text = Encoding.UTF8.GetString(buf);
+                    var sb = new StringBuilder();
+                    foreach (var ch in text)
+                        if (ch >= 0x21 && ch <= 0x7E) sb.Append(ch);
+                    var token = sb.ToString();
+                    if (token.StartsWith("password=")) token = token.Substring("password=".Length);
+                    return token;
+                }
+                finally { CredFree(p); }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("读取本机 GitHub 凭据失败：" + ex.Message);
+                return "";
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct CREDENTIAL
+        {
+            public int Flags;
+            public int Type;
+            public string TargetName;
+            public string Comment;
+            public long LastWritten;
+            public int CredentialBlobSize;
+            public IntPtr CredentialBlob;
+            public int Persist;
+            public int AttributeCount;
+            public IntPtr Attributes;
+            public string TargetAlias;
+            public string UserName;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CredRead(string target, int type, int flags, out IntPtr credential);
+
+        [DllImport("advapi32.dll")]
+        private static extern void CredFree(IntPtr cred);
+
         /// <summary>下载安装包到临时目录，返回本地 zip 路径。</summary>
         public static string Download(ReleaseInfo info, string token, Action<int, long> progress)
         {
-            var url = info.AssetBrowserUrl;
-            if (!string.IsNullOrEmpty(token) && !string.IsNullOrEmpty(info.AssetApiUrl))
-                url = info.AssetApiUrl;
+            // 统一走 API 资产地址（api.github.com 在受限网络下通常可达；github.com 直链常被重置）
+            var url = !string.IsNullOrEmpty(info.AssetApiUrl) ? info.AssetApiUrl : info.AssetBrowserUrl;
             if (string.IsNullOrEmpty(url)) throw new Exception("该版本没有 zip 安装包资产");
 
             var dir = Path.Combine(Path.GetTempPath(), "zk-update");
@@ -187,14 +264,27 @@ namespace ZKAttendanceCleaner.Core
 
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = "ZKAttendanceCleaner-Updater";
+            req.Accept = "application/octet-stream";
             req.Timeout = 30000;
             req.ReadWriteTimeout = 60000;
             if (!string.IsNullOrEmpty(token))
-            {
                 req.Headers["Authorization"] = "Bearer " + token;
-                req.Accept = "application/octet-stream";
+
+            HttpWebResponse resp;
+            try
+            {
+                resp = (HttpWebResponse)req.GetResponse();
             }
-            using (var resp = (HttpWebResponse)req.GetResponse())
+            catch (WebException ex)
+            {
+                var status = ex.Response as HttpWebResponse;
+                var detail = status != null ? "HTTP " + (int)status.StatusCode : ex.Message;
+                throw new Exception("下载升级包失败（" + detail + "）" +
+                    (detail.Contains("401") || detail.Contains("404")
+                        ? "。私有仓库请填写有 repo 权限的访问令牌。" : ""));
+            }
+
+            using (resp)
             using (var rs = resp.GetResponseStream())
             using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.None))
             {

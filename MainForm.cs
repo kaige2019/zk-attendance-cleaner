@@ -33,7 +33,7 @@ namespace ZKAttendanceCleaner
         private TextBox txtDbServer, txtDbName, txtDbUser, txtDbPwd, txtExcelPath;
         private Label lblDbState;
         private DataGridView dgvStaff;
-        private Button btnTestDb, btnLoadDb, btnBrowseExcel, btnLoadExcel;
+        private Button btnTestDb, btnLoadDb, btnBrowseExcel, btnLoadExcel, btnSaveSource;
 
         // 执行页
         private CheckBox chkAuto, chkByEnroll, chkAllDevices;
@@ -51,14 +51,24 @@ namespace ZKAttendanceCleaner
         private TextBox txtUpdateSource, txtUpdateToken;
         private Button btnCheckUpdate, btnDoUpdate;
         private RichTextBox rtbUpdateNotes;
+
+        // 维护/备份页
+        private ComboBox cmbMaintDevice;
+        private Button btnMaintUsers, btnMaintClearLog, btnMaintClearUsers, btnBackup, btnRestoreCfg, btnRestoreUsers;
+        private RichTextBox rtbMaint;
+
+        // 定时模式
+        private RadioButton rbModeDaily, rbModeOnce;
+        private DateTimePicker dtpAutoDate;
         private ReleaseInfo _latest;
         private bool _checkingUpdate;
+        private TabControl tabMain;
 
         public MainForm()
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.2.1";
+            Text = "中控考勤门禁批量管理工具 v2.3.0";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1120, 740);
             MinimumSize = new Size(900, 600);
@@ -68,6 +78,12 @@ namespace ZKAttendanceCleaner
             LoadSettingsToUi();
             BindLog();
             RefreshDeviceGrid();
+
+            // 调试用：ZK_START_TAB=1..6 时启动直接定位到对应页
+            var startTab = Environment.GetEnvironmentVariable("ZK_START_TAB");
+            int idx;
+            if (!string.IsNullOrEmpty(startTab) && int.TryParse(startTab, out idx) && idx >= 0 && idx < tabMain.TabCount)
+                tabMain.SelectedIndex = idx;
         }
 
         // ================= UI 构建 =================
@@ -75,9 +91,11 @@ namespace ZKAttendanceCleaner
         private void BuildUi()
         {
             var tabs = new TabControl { Dock = DockStyle.Fill };
+            tabMain = tabs;
             tabs.TabPages.Add(BuildDevicePage());
             tabs.TabPages.Add(BuildSourcePage());
             tabs.TabPages.Add(BuildRunPage());
+            tabs.TabPages.Add(BuildMaintenancePage());
             tabs.TabPages.Add(BuildLogPage());
             tabs.TabPages.Add(BuildUpdatePage());
             Controls.Add(tabs);
@@ -125,7 +143,7 @@ namespace ZKAttendanceCleaner
             btnRemoveDevice = MakeButton("删除设备", 90, BtnRemoveDevice_Click);
             btnSaveDevices = MakeButton("保存设备列表", 110, BtnSaveDevices_Click);
             btnTestConn = MakeButton("连接测试", 90, BtnTestConn_Click);
-            btnReadInfo = MakeButton("读取设备信息", 110, BtnReadInfo_Click);
+            btnReadInfo = MakeButton("人员清单", 90, BtnReadInfo_Click);
             MakeButton("打开日志目录", 110, (s, e) => System.Diagnostics.Process.Start(Logger.LogDirectory));
             btnPanel.Controls.AddRange(new Control[] { btnAddDevice, btnRemoveDevice, btnSaveDevices, btnTestConn, btnReadInfo });
             btnPanel.Controls.Add(MakeButton("打开日志目录", 110, (s, e) => System.Diagnostics.Process.Start(Logger.LogDirectory)));
@@ -159,7 +177,7 @@ namespace ZKAttendanceCleaner
             dgvDevices.Columns["State"].ReadOnly = true;
             dgvDevices.Columns["Serial"].ReadOnly = true;
             dgvDevices.Columns["Model"].ReadOnly = true;
-            dgvDevices.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) BtnTestConn_Click(null, null); };
+            dgvDevices.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) BtnReadInfo_Click(null, null); };
 
             root.Controls.Add(scanPanel, 0, 0);
             root.Controls.Add(btnPanel, 0, 1);
@@ -174,38 +192,44 @@ namespace ZKAttendanceCleaner
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(6) };
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-            var dbGroup = new GroupBox { Text = "SQL Server（emp 表 state='F' 视为离职）", Dock = DockStyle.Fill };
+            var dbGroup = new GroupBox { Text = "SQL Server（emp 表 state='F' 表示离职）", Dock = DockStyle.Fill };
             dbGroup.Controls.Add(MakeLabel("服务器", 12, 30));
-            txtDbServer = MakeTextBox(70, 26, 200); dbGroup.Controls.Add(txtDbServer);
-            dbGroup.Controls.Add(MakeLabel("数据库名", 290, 30));
-            txtDbName = MakeTextBox(360, 26, 160); dbGroup.Controls.Add(txtDbName);
+            txtDbServer = MakeTextBox(70, 26, 170); dbGroup.Controls.Add(txtDbServer);
+            dbGroup.Controls.Add(MakeLabel("数据库名", 250, 30));
+            txtDbName = MakeTextBox(320, 26, 150); dbGroup.Controls.Add(txtDbName);
             dbGroup.Controls.Add(MakeLabel("账号", 12, 66));
-            txtDbUser = MakeTextBox(70, 62, 200); dbGroup.Controls.Add(txtDbUser);
-            dbGroup.Controls.Add(MakeLabel("密码", 290, 66));
-            txtDbPwd = MakeTextBox(360, 62, 160); txtDbPwd.UseSystemPasswordChar = true; dbGroup.Controls.Add(txtDbPwd);
+            txtDbUser = MakeTextBox(70, 62, 170); dbGroup.Controls.Add(txtDbUser);
+            dbGroup.Controls.Add(MakeLabel("密码", 250, 66));
+            txtDbPwd = MakeTextBox(320, 62, 150); txtDbPwd.UseSystemPasswordChar = true; dbGroup.Controls.Add(txtDbPwd);
             btnTestDb = MakeButton("测试连接", 90, 20, BtnTestDb_Click); btnTestDb.Location = new Point(70, 100); dbGroup.Controls.Add(btnTestDb);
             btnLoadDb = MakeButton("读取离职名单", 110, 20, BtnLoadDb_Click); btnLoadDb.Location = new Point(170, 100); dbGroup.Controls.Add(btnLoadDb);
-            lblDbState = new Label { Text = "未测试", AutoSize = true, Location = new Point(292, 104), ForeColor = Color.DimGray };
+            btnSaveSource = MakeButton("保存配置", 90, 20, BtnSaveSource_Click); btnSaveSource.Location = new Point(290, 100); dbGroup.Controls.Add(btnSaveSource);
+            lblDbState = new Label { Text = "未测试", AutoSize = true, Location = new Point(390, 104), ForeColor = Color.DimGray };
             dbGroup.Controls.Add(lblDbState);
 
             var excelGroup = new GroupBox { Text = "Excel / CSV 名单（表头含 工号/姓名/卡号 列）", Dock = DockStyle.Fill };
             excelGroup.Controls.Add(MakeLabel("文件", 12, 28));
-            txtExcelPath = MakeTextBox(60, 24, 640); txtExcelPath.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right;
+            txtExcelPath = MakeTextBox(60, 24, 400);
             excelGroup.Controls.Add(txtExcelPath);
-            btnBrowseExcel = MakeButton("浏览…", 70, 20, BtnBrowseExcel_Click); btnBrowseExcel.Location = new Point(710, 24); btnBrowseExcel.Anchor = AnchorStyles.Top | AnchorStyles.Right; excelGroup.Controls.Add(btnBrowseExcel);
-            btnLoadExcel = MakeButton("读取名单", 90, 20, BtnLoadExcel_Click); btnLoadExcel.Location = new Point(790, 24); btnLoadExcel.Anchor = AnchorStyles.Top | AnchorStyles.Right; excelGroup.Controls.Add(btnLoadExcel);
+            btnBrowseExcel = MakeButton("浏览…", 70, 24, BtnBrowseExcel_Click); btnBrowseExcel.Location = new Point(470, 22); excelGroup.Controls.Add(btnBrowseExcel);
+            btnLoadExcel = MakeButton("读取名单", 90, 24, BtnLoadExcel_Click); btnLoadExcel.Location = new Point(548, 22); excelGroup.Controls.Add(btnLoadExcel);
 
+            var tipPanel = new Panel { Dock = DockStyle.Fill };
             var tip = new Label
             {
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = Color.DimGray,
-                Text = "提示：删除时默认使用「工号」作为设备登记号；若你的设备是以卡号登记，请在“定时与执行”页取消勾选“按工号删除”。",
-                Padding = new Padding(4, 0, 4, 0)
+                Text = "提示：emp 表 state='F' 即离职（F=离职，A/其它=在职）；离职日期取 leave_date / leavedate / 离职日期 列。删除时默认用「工号」当设备登记号，若设备按卡号登记请在“定时与执行”页取消勾选“按工号删除”。",
+                Padding = new Padding(4, 0, 120, 0)
             };
+            var btnSaveAll = MakeButton("保存全部配置", 110, 24, BtnSaveSource_Click);
+            btnSaveAll.Dock = DockStyle.Right;
+            tipPanel.Controls.Add(tip);
+            tipPanel.Controls.Add(btnSaveAll);
 
             dgvStaff = new DataGridView
             {
@@ -216,15 +240,16 @@ namespace ZKAttendanceCleaner
                 RowHeadersVisible = false,
                 BackgroundColor = Color.White
             };
-            AddTextColumn(dgvStaff, "EmpId", "工号", 120);
-            AddTextColumn(dgvStaff, "Name", "姓名", 120);
-            AddTextColumn(dgvStaff, "CardNo", "卡号", 140);
-            AddTextColumn(dgvStaff, "State", "状态", 80);
+            AddTextColumn(dgvStaff, "EmpId", "工号", 110);
+            AddTextColumn(dgvStaff, "Name", "姓名", 100);
+            AddTextColumn(dgvStaff, "CardNo", "卡号", 130);
+            AddTextColumn(dgvStaff, "State", "状态(F=离职)", 110);
+            AddTextColumn(dgvStaff, "LeaveDate", "离职日期", 120);
             dgvStaff.DataSource = new BindingSource { DataSource = _staff };
 
             root.Controls.Add(dbGroup, 0, 0);
             root.Controls.Add(excelGroup, 0, 1);
-            root.Controls.Add(tip, 0, 2);
+            root.Controls.Add(tipPanel, 0, 2);
             root.Controls.Add(dgvStaff, 0, 3);
             page.Controls.Add(root);
             return page;
@@ -234,21 +259,35 @@ namespace ZKAttendanceCleaner
         {
             var page = new TabPage("定时与执行");
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(6) };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 132));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
             var opt = new GroupBox { Text = "执行选项", Dock = DockStyle.Fill };
             chkAllDevices = new CheckBox { Text = "全部已启用设备", Checked = true, AutoSize = true, Location = new Point(14, 24), Enabled = false };
             opt.Controls.Add(chkAllDevices);
-            chkByEnroll = new CheckBox { Text = "按工号删除（推荐，登工号=设备登记号）", Checked = true, AutoSize = true, Location = new Point(14, 48) };
+            chkByEnroll = new CheckBox { Text = "按工号删除（推荐，工号=设备登记号）", Checked = true, AutoSize = true, Location = new Point(14, 50) };
             opt.Controls.Add(chkByEnroll);
-            chkAuto = new CheckBox { Text = "启用程序内定时", AutoSize = true, Location = new Point(420, 24) };
+            opt.Controls.Add(new Label { Text = "程序内定时在程序运行时生效；计划任务由 Windows 后台触发（每天固定时刻）。", AutoSize = true, Location = new Point(14, 100), ForeColor = Color.DimGray });
+
+            chkAuto = new CheckBox { Text = "启用程序内定时", AutoSize = true, Location = new Point(430, 24) };
             opt.Controls.Add(chkAuto);
-            dtpAutoTime = new DateTimePicker { Format = DateTimePickerFormat.Time, ShowUpDown = true, Width = 100, Location = new Point(560, 22) };
+            opt.Controls.Add(new Label { Text = "方式", AutoSize = true, Location = new Point(430, 54) });
+            rbModeDaily = new RadioButton { Text = "每天", AutoSize = true, Location = new Point(474, 52), Checked = true };
+            rbModeDaily.CheckedChanged += SchedulerModeChanged;
+            opt.Controls.Add(rbModeDaily);
+            rbModeOnce = new RadioButton { Text = "指定日期时间（一次）", AutoSize = true, Location = new Point(534, 52) };
+            rbModeOnce.CheckedChanged += SchedulerModeChanged;
+            opt.Controls.Add(rbModeOnce);
+
+            opt.Controls.Add(new Label { Text = "日期", AutoSize = true, Location = new Point(430, 82) });
+            dtpAutoDate = new DateTimePicker { Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd", Width = 110, Location = new Point(470, 78), Enabled = false };
+            opt.Controls.Add(dtpAutoDate);
+            opt.Controls.Add(new Label { Text = "时间", AutoSize = true, Location = new Point(590, 82) });
+            dtpAutoTime = new DateTimePicker { Format = DateTimePickerFormat.Time, ShowUpDown = true, Width = 96, Location = new Point(630, 78) };
             opt.Controls.Add(dtpAutoTime);
-            opt.Controls.Add(new Label { Text = "每天", AutoSize = true, Location = new Point(500, 26) });
-            lblTaskState = new Label { Text = "计划任务：未注册", AutoSize = true, Location = new Point(420, 52), ForeColor = Color.DimGray };
+
+            lblTaskState = new Label { Text = "计划任务：未注册", AutoSize = true, Location = new Point(760, 26), ForeColor = Color.DimGray };
             opt.Controls.Add(lblTaskState);
 
             var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
@@ -283,6 +322,219 @@ namespace ZKAttendanceCleaner
             return page;
         }
 
+        private TabPage BuildMaintenancePage()
+        {
+            var page = new TabPage("设备维护");
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(6) };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var row0 = new Panel { Dock = DockStyle.Fill };
+            row0.Controls.Add(new Label { Text = "目标设备", AutoSize = true, Location = new Point(10, 16) });
+            cmbMaintDevice = new ComboBox { Location = new Point(80, 12), Width = 380, DropDownStyle = ComboBoxStyle.DropDownList };
+            cmbMaintDevice.DropDown += (s, e) => FillMaintDevices();
+            row0.Controls.Add(cmbMaintDevice);
+            btnMaintUsers = new Button { Text = "查看人员清单", Location = new Point(472, 11), Width = 120, Height = 26 };
+            btnMaintUsers.Click += (s, e) =>
+            {
+                var dev = SelectedMaintDevice();
+                if (dev == null) { MessageBox.Show("请先选择设备"); return; }
+                using (var f = new DeviceUsersForm(dev)) f.ShowDialog(this);
+            };
+            row0.Controls.Add(btnMaintUsers);
+
+            var row1 = new Panel { Dock = DockStyle.Fill };
+            btnMaintClearLog = new Button { Text = "清空考勤记录", Location = new Point(10, 10), Width = 120, Height = 26 };
+            btnMaintClearLog.Click += BtnMaintClearLog_Click;
+            btnMaintClearUsers = new Button { Text = "清空全部人员", Location = new Point(138, 10), Width = 120, Height = 26 };
+            btnMaintClearUsers.Click += BtnMaintClearUsers_Click;
+            btnBackup = new Button { Text = "备份数据", Location = new Point(266, 10), Width = 100, Height = 26 };
+            btnBackup.Click += BtnBackup_Click;
+            btnRestoreCfg = new Button { Text = "恢复配置", Location = new Point(374, 10), Width = 100, Height = 26 };
+            btnRestoreCfg.Click += BtnRestoreCfg_Click;
+            btnRestoreUsers = new Button { Text = "恢复人员到设备", Location = new Point(482, 10), Width = 130, Height = 26 };
+            btnRestoreUsers.Click += BtnRestoreUsers_Click;
+            row1.Controls.AddRange(new Control[] { btnMaintClearLog, btnMaintClearUsers, btnBackup, btnRestoreCfg, btnRestoreUsers });
+            var btnOpenBackup = new Button { Text = "打开备份目录", Location = new Point(620, 10), Width = 115, Height = 26 };
+            btnOpenBackup.Click += (s, e) =>
+            {
+                var dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backup");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                System.Diagnostics.Process.Start(dir);
+            };
+            row1.Controls.Add(btnOpenBackup);
+
+            var group = new GroupBox { Text = "执行日志", Dock = DockStyle.Fill };
+            rtbMaint = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, Font = new Font("Consolas", 9f) };
+            group.Controls.Add(rtbMaint);
+
+            root.Controls.Add(row0, 0, 0);
+            root.Controls.Add(row1, 0, 1);
+            root.Controls.Add(group, 0, 2);
+            page.Controls.Add(root);
+            page.Enter += (s, e) => FillMaintDevices();
+            return page;
+        }
+
+        private void FillMaintDevices()
+        {
+            var current = cmbMaintDevice.SelectedItem as string;
+            cmbMaintDevice.Items.Clear();
+            foreach (var d in _devices) cmbMaintDevice.Items.Add(d.Display);
+            if (current != null && cmbMaintDevice.Items.Contains(current)) cmbMaintDevice.SelectedItem = current;
+            else if (cmbMaintDevice.Items.Count > 0) cmbMaintDevice.SelectedIndex = 0;
+        }
+
+        private Device SelectedMaintDevice()
+        {
+            if (cmbMaintDevice.SelectedIndex < 0) FillMaintDevices();
+            if (cmbMaintDevice.SelectedIndex < 0 || cmbMaintDevice.SelectedIndex >= _devices.Count) return null;
+            return _devices[cmbMaintDevice.SelectedIndex];
+        }
+
+        private void MaintLog(string text)
+        {
+            SafeInvoke(() =>
+            {
+                rtbMaint.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + text + Environment.NewLine);
+                Logger.Info("[维护] " + text);
+            });
+        }
+
+        private void BtnMaintClearLog_Click(object sender, EventArgs e)
+        {
+            var dev = SelectedMaintDevice();
+            if (dev == null) { MessageBox.Show("请先选择设备"); return; }
+            if (MessageBox.Show("将清空 " + dev.Display + " 上的全部打卡记录（人员保留）。\n此操作不可恢复，确定继续？",
+                "清空考勤记录", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+
+            Task.Run(() =>
+            {
+                var r = ZkDevice.RunSta(() =>
+                {
+                    ZkDevice zk = null;
+                    try
+                    {
+                        zk = new ZkDevice();
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return "连接失败，错误码=" + zk.LastErrorCode;
+                        string msg;
+                        return zk.ClearAttLog(out msg) ? "已清空考勤记录" : msg;
+                    }
+                    catch (Exception ex) { return "异常：" + ex.Message; }
+                    finally { if (zk != null) zk.Dispose(); }
+                });
+                MaintLog(dev.Ip + " " + r);
+                SafeInvoke(() => MessageBox.Show(r));
+            });
+        }
+
+        private void BtnMaintClearUsers_Click(object sender, EventArgs e)
+        {
+            var dev = SelectedMaintDevice();
+            if (dev == null) { MessageBox.Show("请先选择设备"); return; }
+            if (MessageBox.Show("将删除 " + dev.Display + " 上的**全部人员**（含指纹/密码/卡）！\n这是危险操作，确定继续？",
+                "清空全部人员", MessageBoxButtons.OKCancel, MessageBoxIcon.Error) != DialogResult.OK) return;
+            if (MessageBox.Show("再次确认：真的要清空该设备的全部人员吗？", "最后确认",
+                MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+
+            Task.Run(() =>
+            {
+                var r = ZkDevice.RunSta(() =>
+                {
+                    ZkDevice zk = null;
+                    try
+                    {
+                        zk = new ZkDevice();
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return "连接失败，错误码=" + zk.LastErrorCode;
+                        string msg;
+                        zk.ClearAllUsers(enroll => MaintLog("  已删除 " + enroll), out msg);
+                        return msg;
+                    }
+                    catch (Exception ex) { return "异常：" + ex.Message; }
+                    finally { if (zk != null) zk.Dispose(); }
+                });
+                MaintLog(dev.Ip + " " + r);
+                SafeInvoke(() => MessageBox.Show(r));
+            });
+        }
+
+        private void BtnBackup_Click(object sender, EventArgs e)
+        {
+            var ask = MessageBox.Show("是否同时导出各设备的考勤记录（打卡流水）？\n\n是=含考勤记录；否=只备份配置与人员名单",
+                "备份选项", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (ask == DialogResult.Cancel) return;
+            bool includeAtt = ask == DialogResult.Yes;
+
+            using (var dlg = new SaveFileDialog
+            {
+                Filter = "备份文件|*.zip",
+                FileName = "zk-backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".zip",
+                InitialDirectory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backup")
+            })
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                var path = dlg.FileName;
+                MaintLog("开始备份到 " + path);
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var zip = BackupService.Backup(CleanupEngine.EnabledDevices(_devices), includeAtt, MaintLog);
+                        SafeInvoke(() => MessageBox.Show("备份完成：\n" + zip));
+                    }
+                    catch (Exception ex)
+                    {
+                        MaintLog("备份失败：" + ex.Message);
+                        SafeInvoke(() => MessageBox.Show("备份失败：" + ex.Message));
+                    }
+                });
+            }
+        }
+
+        private void BtnRestoreCfg_Click(object sender, EventArgs e)
+        {
+            using (var dlg = new OpenFileDialog { Filter = "备份文件|*.zip" })
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                if (MessageBox.Show("将用备份中的配置覆盖当前 settings.xml / devices.xml（原文件会另存 .bak）。\n是否继续？",
+                    "恢复配置", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+                string msg;
+                bool ok = BackupService.RestoreConfig(dlg.FileName, out msg);
+                MaintLog(msg);
+                if (ok)
+                {
+                    MessageBox.Show(msg + "\n\n程序将重启以加载新配置。", "恢复配置");
+                    Application.Restart();
+                }
+                else MessageBox.Show(msg);
+            }
+        }
+
+        private void BtnRestoreUsers_Click(object sender, EventArgs e)
+        {
+            using (var dlg = new OpenFileDialog { Filter = "备份文件|*.zip" })
+            {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                if (MessageBox.Show("将把备份中的人员逐个写回设备（按 IP 匹配当前设备列表）。\n不会删除设备上已有的其他人员，是否继续？",
+                    "恢复人员", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                var path = dlg.FileName;
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var text = BackupService.RestoreUsers(path, new List<Device>(_devices), MaintLog);
+                        SafeInvoke(() => MessageBox.Show(text));
+                    }
+                    catch (Exception ex)
+                    {
+                        MaintLog("恢复人员失败：" + ex.Message);
+                        SafeInvoke(() => MessageBox.Show("恢复人员失败：" + ex.Message));
+                    }
+                });
+            }
+        }
+
         private TabPage BuildUpdatePage()
         {
             var page = new TabPage("升级");
@@ -310,12 +562,25 @@ namespace ZKAttendanceCleaner
 
             var tokenRow = new Panel { Dock = DockStyle.Fill };
             tokenRow.Controls.Add(new Label { Text = "访问令牌（私有仓库需要，可留空）", AutoSize = true, Location = new Point(10, 24) });
-            txtUpdateToken = new TextBox { Location = new Point(230, 20), Width = 320, UseSystemPasswordChar = true };
+            txtUpdateToken = new TextBox { Location = new Point(230, 20), Width = 250, UseSystemPasswordChar = true };
             tokenRow.Controls.Add(txtUpdateToken);
-            btnDoUpdate = new Button { Text = "立即升级", Location = new Point(562, 18), Width = 100, Height = 26, Enabled = false };
+            var btnReadCred = new Button { Text = "读本机凭据", Location = new Point(488, 18), Width = 90, Height = 26 };
+            btnReadCred.Click += (s, e) =>
+            {
+                var t = UpdateService.TryReadWindowsCredential();
+                if (string.IsNullOrEmpty(t))
+                {
+                    MessageBox.Show("本机 Windows 凭据里没有 GitHub 令牌。\n请到 https://github.com/settings/tokens 创建（勾选 repo）后粘贴到左边。");
+                    return;
+                }
+                txtUpdateToken.Text = t;
+                MessageBox.Show("已从本机凭据读取令牌，点「保存全部配置」或直接「检查更新」即可。");
+            };
+            tokenRow.Controls.Add(btnReadCred);
+            btnDoUpdate = new Button { Text = "立即升级", Location = new Point(590, 18), Width = 100, Height = 26, Enabled = false };
             btnDoUpdate.Click += BtnDoUpdate_Click;
             tokenRow.Controls.Add(btnDoUpdate);
-            lblUpdateState = new Label { Text = "未检查", AutoSize = true, Location = new Point(672, 24), ForeColor = Color.DimGray };
+            lblUpdateState = new Label { Text = "未检查", AutoSize = true, Location = new Point(700, 24), ForeColor = Color.DimGray };
             tokenRow.Controls.Add(lblUpdateState);
 
             var group = new GroupBox { Text = "更新信息", Dock = DockStyle.Fill };
@@ -376,8 +641,11 @@ namespace ZKAttendanceCleaner
                         lblUpdateState.Text = "检查失败";
                         lblUpdateState.ForeColor = Color.Firebrick;
                         rtbUpdateNotes.Text = ex.Message +
-                            "\n\n若仓库是私有仓库，请在上方填写有 repo 读权限的访问令牌后重试。" +
-                            "\n（国内网络访问 api.github.com 可能不稳定）";
+                            "\n\n排查顺序：" +
+                            "\n1) 仓库 kaige2019/zk-attendance-cleaner 是私有仓库，必须填写有 repo 权限的访问令牌（https://github.com/settings/tokens 创建）。" +
+                            "\n2) 令牌只勾选 repo 即可；填好后点「保存配置」再检查。" +
+                            "\n3) 若网络无法访问 api.github.com，请检查代理/防火墙。" +
+                            "\n4) 也可把仓库设为公开，则无需令牌即可检查与下载。";
                     });
                 }
                 finally
@@ -522,6 +790,13 @@ namespace ZKAttendanceCleaner
             }
             catch { dtpAutoTime.Value = DateTime.Today.AddHours(18); }
 
+            if (string.Equals(_settings.AutoDeleteMode, "Once", StringComparison.OrdinalIgnoreCase))
+                rbModeOnce.Checked = true;
+            else
+                rbModeDaily.Checked = true;
+            DateTime once;
+            dtpAutoDate.Value = DateTime.TryParse(_settings.AutoDeleteDate, out once) ? once.Date : DateTime.Today;
+
             txtScanPrefix.Text = string.IsNullOrWhiteSpace(_settings.ScanPrefixes)
                 ? string.Join(",", LanScanner.LocalPrefixes().ToArray())
                 : _settings.ScanPrefixes;
@@ -546,6 +821,11 @@ namespace ZKAttendanceCleaner
             _settings.ExcelPath = txtExcelPath.Text.Trim();
             _settings.AutoDeleteEnabled = chkAuto.Checked;
             _settings.AutoDeleteTime = dtpAutoTime.Value.ToString("HH:mm");
+            if (rbModeOnce != null)
+            {
+                _settings.AutoDeleteMode = rbModeOnce.Checked ? "Once" : "Daily";
+                _settings.AutoDeleteDate = dtpAutoDate.Value.ToString("yyyy-MM-dd");
+            }
             _settings.DeleteByEnrollNumber = chkByEnroll.Checked;
             _settings.ScanPrefixes = txtScanPrefix.Text.Trim();
             _settings.UpdateSource = txtUpdateSource.Text.Trim();
@@ -704,17 +984,17 @@ namespace ZKAttendanceCleaner
         {
             var dev = GetSelectedDevice();
             if (dev == null) { MessageBox.Show("请先选中一行设备"); return; }
-            RunDeviceOp(dev, false);
+            RunDeviceOp(dev);
         }
 
         private void BtnReadInfo_Click(object sender, EventArgs e)
         {
             var dev = GetSelectedDevice();
             if (dev == null) { MessageBox.Show("请先选中一行设备"); return; }
-            RunDeviceOp(dev, true);
+            using (var f = new DeviceUsersForm(dev)) f.ShowDialog(this);
         }
 
-        private void RunDeviceOp(Device dev, bool readUsers)
+        private void RunDeviceOp(Device dev)
         {
             if (_busy) return;
             _busy = true;
@@ -738,19 +1018,6 @@ namespace ZKAttendanceCleaner
                         dev.Firmware = info.Firmware;
                         dev.State = "已连接";
                     });
-                    if (readUsers)
-                    {
-                        var users = zk.ListUsers();
-                        var sb = new StringBuilder();
-                        sb.AppendLine("设备：" + dev.Display);
-                        sb.AppendLine("序列号：" + info.Serial + "  型号：" + info.ProductCode + "  固件：" + info.Firmware);
-                        sb.AppendLine("人员数：" + users.Count);
-                        sb.AppendLine();
-                        foreach (var u in users.OrderBy(u => u.EnrollNumber))
-                            sb.AppendLine(u.EnrollNumber + "\t" + u.Name + "\t权限=" + u.Privilege + "\t" + (u.Enabled ? "启用" : "停用"));
-
-                        SafeInvoke(() => MessageBox.Show(sb.ToString(), "设备人员列表"));
-                    }
                     return null;
                 }
                 catch (Exception ex)
@@ -783,6 +1050,14 @@ namespace ZKAttendanceCleaner
             {
                 if (dlg.ShowDialog() == DialogResult.OK) txtExcelPath.Text = dlg.FileName;
             }
+        }
+
+        private void BtnSaveSource_Click(object sender, EventArgs e)
+        {
+            SaveSettingsFromUi();
+            lblDbState.Text = "配置已保存到 settings.xml";
+            lblDbState.ForeColor = Color.ForestGreen;
+            Logger.Info("数据源配置已保存");
         }
 
         private void BtnTestDb_Click(object sender, EventArgs e)
@@ -899,7 +1174,7 @@ namespace ZKAttendanceCleaner
             }
 
             _busy = true;
-            _settings.LastAutoRunDate = DateTime.Now.ToString("yyyy-MM-dd");
+            _settings.LastAutoRunDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             _settings.Save();
             _results.Clear();
             SetRunButtons(false);
@@ -953,9 +1228,15 @@ namespace ZKAttendanceCleaner
         {
             SaveSettingsFromUi();
             string message;
-            bool ok = TaskSchedulerHelper.Register(_settings.AutoDeleteTime, TaskSchedulerHelper.DefaultTaskName, out message);
+            bool once = string.Equals(_settings.AutoDeleteMode, "Once", StringComparison.OrdinalIgnoreCase);
+            bool ok = once
+                ? TaskSchedulerHelper.RegisterOnce(_settings.AutoDeleteDate, _settings.AutoDeleteTime, TaskSchedulerHelper.DefaultTaskName, out message)
+                : TaskSchedulerHelper.Register(_settings.AutoDeleteTime, TaskSchedulerHelper.DefaultTaskName, out message);
             Logger.Info("注册计划任务：" + message);
-            lblTaskState.Text = ok ? "计划任务：已注册（每天 " + _settings.AutoDeleteTime + "）" : "计划任务：注册失败";
+            lblTaskState.Text = ok
+                ? (once ? "计划任务：已注册（" + _settings.AutoDeleteDate + " " + _settings.AutoDeleteTime + " 执行一次）"
+                        : "计划任务：已注册（每天 " + _settings.AutoDeleteTime + "）")
+                : "计划任务：注册失败";
             MessageBox.Show(message + "\n\n提示：计划任务以当前 Windows 账号运行，会调用 exe 的 /silent 静默模式，配置文件与设备列表需保存在同一目录。");
         }
 
@@ -973,10 +1254,28 @@ namespace ZKAttendanceCleaner
             if (!chkAuto.Checked || _busy) return;
             var now = DateTime.Now;
             var target = dtpAutoTime.Value;
+
+            if (string.Equals(_settings.AutoDeleteMode, "Once", StringComparison.OrdinalIgnoreCase))
+            {
+                DateTime day;
+                if (!DateTime.TryParse(_settings.AutoDeleteDate, out day)) return;
+                var onceAt = day.Date.AddHours(target.Hour).AddMinutes(target.Minute);
+                if (now < onceAt) return;
+                if (_settings.LastAutoRunDate == onceAt.ToString("yyyy-MM-dd HH:mm")) return;
+                Logger.Info("触发一次性定时任务：" + onceAt.ToString("yyyy-MM-dd HH:mm"));
+                ExecuteCleanup(true);
+                return;
+            }
+
             if (now.Hour != target.Hour || now.Minute != target.Minute) return;
-            if (_settings.LastAutoRunDate == now.ToString("yyyy-MM-dd")) return;
-            Logger.Info("触发程序内定时任务：" + target.ToString("HH:mm"));
+            if (_settings.LastAutoRunDate.StartsWith(now.ToString("yyyy-MM-dd"))) return;
+            Logger.Info("触发每日定时任务：" + target.ToString("HH:mm"));
             ExecuteCleanup(true);
+        }
+
+        private void SchedulerModeChanged(object sender, EventArgs e)
+        {
+            if (dtpAutoDate != null) dtpAutoDate.Enabled = rbModeOnce != null && rbModeOnce.Checked;
         }
 
         private void SafeInvoke(Action action)

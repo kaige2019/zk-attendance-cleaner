@@ -51,6 +51,7 @@ namespace ZKAttendanceCleaner.Core
         public string Name { get; set; } = "";
         public string CardNo { get; set; } = "";
         public string State { get; set; } = "";
+        public string LeaveDate { get; set; } = "";
 
         public override string ToString()
         {
@@ -58,10 +59,34 @@ namespace ZKAttendanceCleaner.Core
         }
     }
 
+    public class ZkAttLog
+    {
+        public string EnrollNumber { get; set; } = "";
+        public int VerifyMode { get; set; }
+        public int InOutMode { get; set; }
+        public int Year { get; set; }
+        public int Month { get; set; }
+        public int Day { get; set; }
+        public int Hour { get; set; }
+        public int Minute { get; set; }
+        public int Second { get; set; }
+        public string WorkCode { get; set; } = "";
+
+        public string TimeText
+        {
+            get
+            {
+                try { return new DateTime(Year, Month, Day, Hour, Minute, Second).ToString("yyyy-MM-dd HH:mm:ss"); }
+                catch { return "无效时间"; }
+            }
+        }
+    }
+
     public class ZkUser
     {
         public string EnrollNumber { get; set; } = "";
         public string Name { get; set; } = "";
+        public string Password { get; set; } = "";
         public int Privilege { get; set; }
         public bool Enabled { get; set; }
     }
@@ -99,3 +124,4 @@ namespace ZKAttendanceCleaner.Core
         }
     }
 }
+

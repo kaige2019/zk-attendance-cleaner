@@ -18,31 +18,80 @@ namespace ZKAttendanceCleaner.Core
             return "server=" + s.DbServer + ";uid=" + s.DbUser + ";pwd=" + s.DbPassword + ";database=" + s.DbName;
         }
 
-        /// <summary>沿用原程序逻辑：emp 表 state='F' 视为离职。</summary>
+        /// <summary>
+        /// 沿用原逻辑：emp 表 state='F' 视为离职。
+        /// 用 select * 取列，再按列名自动识别（工号/姓名/卡号/离职日期），避免客户表结构不同导致报错。
+        /// </summary>
         public static List<Staff> FromSql(AppSettings s)
         {
             var list = new List<Staff>();
-            var connStr = BuildConnectionString(s);
-            using (var conn = new SqlConnection(connStr))
+            using (var conn = new SqlConnection(BuildConnectionString(s)))
             {
                 conn.Open();
-                var sql = "select [emp_id],[name],[state],[emp_card_no] from emp where state='F'";
+                var sql = "select * from emp where state='F'";
                 using (var cmd = new SqlCommand(sql, conn))
                 using (var reader = cmd.ExecuteReader())
                 {
-                    while (reader.Read())
+                    if (!reader.Read()) return list;
+                    var map = BuildColumnMap(reader);
+                    do
                     {
                         var st = new Staff();
-                        st.EmpId = Convert.ToString(reader["emp_id"]).Trim();
-                        st.Name = Convert.ToString(reader["name"]).Trim();
-                        st.State = Convert.ToString(reader["state"]).Trim();
-                        st.CardNo = Convert.ToString(reader["emp_card_no"]).Trim();
+                        st.EmpId = GetCell(reader, map, "emp_id", "empid", "工号", "emp_no", "employee_no", "user_id");
+                        st.Name = GetCell(reader, map, "name", "姓名", "emp_name", "real_name");
+                        st.CardNo = GetCell(reader, map, "emp_card_no", "card_no", "cardno", "卡号", "card");
+                        st.State = GetCell(reader, map, "state", "状态", "emp_state");
+                        st.LeaveDate = GetCell(reader, map, "leave_date", "resign_date", "dimission_date",
+                            "quit_date", "leave_time", "离职日期", "离职时间", "离厂日期", "dimission");
+                        if (string.IsNullOrWhiteSpace(st.EmpId)) st.EmpId = GuessFirstCell(reader);
                         list.Add(st);
-                    }
+                    } while (reader.Read());
                 }
             }
-            Logger.Info("从数据库读取离职人员 " + list.Count + " 人");
+            Logger.Info("从数据库读取离职人员 " + list.Count + " 人（state='F' 即离职）");
             return list;
+        }
+
+        private static Dictionary<string, int> BuildColumnMap(SqlDataReader reader)
+        {
+            var map = new Dictionary<string, int>();
+            for (int i = 0; i < reader.FieldCount; i++)
+            {
+                var name = reader.GetName(i).Trim().ToLower();
+                if (!map.ContainsKey(name)) map[name] = i;
+            }
+            return map;
+        }
+
+        private static bool TryFindColumn(Dictionary<string, int> map, out int index, params string[] candidates)
+        {
+            index = -1;
+            foreach (var c in candidates)
+            {
+                var key = c.ToLower();
+                if (map.ContainsKey(key)) { index = map[key]; return true; }
+                foreach (var kv in map)
+                {
+                    if (kv.Key.Contains(key)) { index = kv.Value; return true; }
+                }
+            }
+            return false;
+        }
+
+        private static string GetCell(SqlDataReader reader, Dictionary<string, int> map, params string[] candidates)
+        {
+            int idx;
+            if (!TryFindColumn(map, out idx, candidates)) return "";
+            var v = reader.GetValue(idx);
+            if (v == null || v == DBNull.Value) return "";
+            if (v is DateTime) return ((DateTime)v).ToString("yyyy-MM-dd");
+            return Convert.ToString(v).Trim();
+        }
+
+        private static string GuessFirstCell(SqlDataReader reader)
+        {
+            var v = reader.GetValue(0);
+            return v == null || v == DBNull.Value ? "" : Convert.ToString(v).Trim();
         }
 
         public static List<Staff> FromFile(string path)
@@ -58,7 +107,7 @@ namespace ZKAttendanceCleaner.Core
             var list = new List<Staff>();
             if (rows == null || rows.Count == 0) return list;
 
-            int idCol = 0, nameCol = 1, cardCol = 2;
+            int idCol = 0, nameCol = 1, cardCol = 2, dateCol = -1;
             int startRow = 0;
 
             // 尝试识别表头
@@ -66,7 +115,7 @@ namespace ZKAttendanceCleaner.Core
             {
                 var row = rows[i];
                 bool hasId = false, hasName = false;
-                int tmpId = -1, tmpName = -1, tmpCard = -1;
+                int tmpId = -1, tmpName = -1, tmpCard = -1, tmpDate = -1;
                 for (int c = 0; c < row.Length; c++)
                 {
                     var h = (row[c] ?? "").Trim().ToLower();
@@ -76,12 +125,15 @@ namespace ZKAttendanceCleaner.Core
                     { tmpName = c; hasName = true; }
                     if (h.Contains("卡号") || h.Contains("card"))
                     { tmpCard = c; }
+                    if (h.Contains("离职日期") || h.Contains("离职时间") || h.Contains("leave_date") || h.Contains("quit_date") || h.Contains("resign"))
+                    { tmpDate = c; }
                 }
                 if (hasId && hasName)
                 {
                     idCol = tmpId;
                     nameCol = tmpName;
                     if (tmpCard >= 0) cardCol = tmpCard;
+                    dateCol = tmpDate;
                     startRow = i + 1;
                     break;
                 }
@@ -97,6 +149,8 @@ namespace ZKAttendanceCleaner.Core
                 st.EmpId = id;
                 st.Name = Get(row, nameCol);
                 st.CardNo = Get(row, cardCol);
+                st.State = "F";
+                if (dateCol >= 0) st.LeaveDate = Get(row, dateCol);
                 list.Add(st);
             }
             Logger.Info("从文件读取名单 " + list.Count + " 人");
