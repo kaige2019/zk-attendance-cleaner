@@ -20,7 +20,17 @@ namespace ZKAttendanceCleaner.Core
         [XmlIgnore] public string Serial { get; set; } = "";
         [XmlIgnore] public string Model { get; set; } = "";
         [XmlIgnore] public string Firmware { get; set; } = "";
+        [XmlIgnore] public bool Selected { get; set; }
         [XmlIgnore] public string State { get; set; } = "未连接";
+        [XmlIgnore] public int UserCount { get; set; } = -1;
+        [XmlIgnore] public int FingerCount { get; set; } = -1;
+        [XmlIgnore] public int FaceCount { get; set; } = -1;
+        [XmlIgnore] public int AdminCount { get; set; } = -1;
+
+        public string UserCountText { get { return UserCount < 0 ? "-" : UserCount.ToString(); } }
+        public string FingerCountText { get { return FingerCount < 0 ? "-" : FingerCount.ToString(); } }
+        public string FaceCountText { get { return FaceCount < 0 ? "-" : FaceCount.ToString(); } }
+        public string AdminCountText { get { return AdminCount < 0 ? "-" : AdminCount.ToString(); } }
 
         public string Key
         {
@@ -52,6 +62,9 @@ namespace ZKAttendanceCleaner.Core
         public string CardNo { get; set; } = "";
         public string State { get; set; } = "";
         public string LeaveDate { get; set; } = "";
+        public string Password { get; set; } = "";
+        public int Privilege { get; set; }
+        public bool Enabled { get; set; } = true;
 
         public override string ToString()
         {
@@ -97,6 +110,42 @@ namespace ZKAttendanceCleaner.Core
         public string ProductCode { get; set; } = "";
         public string Firmware { get; set; } = "";
         public int UserCount { get; set; } = -1;
+    }
+
+    public class DeviceStats
+    {
+        public int Users { get; set; }
+        public int Fingerprints { get; set; }
+        public int Faces { get; set; }
+        public int Admins { get; set; }
+
+        public string Describe()
+        {
+            return string.Format("人员 {0}，指纹 {1}，人脸 {2}，管理员 {3}", Users, Fingerprints, Faces, Admins);
+        }
+    }
+
+    /// <summary>上传人员到设备的结果行。</summary>
+    public class UploadResult
+    {
+        public string Device { get; set; } = "";
+        public string EmpId { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Result { get; set; } = "";
+        public string Message { get; set; } = "";
+    }
+
+    /// <summary>清理前预览：设备上哪些登记号会命中离职名单。</summary>
+    public class CleanPlanItem
+    {
+        public string Device { get; set; } = "";
+        public string Ip { get; set; } = "";
+        public string EmpId { get; set; } = "";
+        public string StaffName { get; set; } = "";
+        public string DeviceUserName { get; set; } = "";
+        public string Enroll { get; set; } = "";
+        public string Status { get; set; } = "";
+        public bool WillDelete { get; set; }
     }
 
     public enum CleanResult

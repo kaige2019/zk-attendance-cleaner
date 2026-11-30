@@ -18,6 +18,21 @@ namespace ZKAttendanceCleaner.Core
         public bool Connected { get { return _connected; } }
         public int LastErrorCode { get; private set; }
 
+        private static bool PortOpen(string ip, int port, int timeoutMs)
+        {
+            System.Net.Sockets.TcpClient c = null;
+            try
+            {
+                c = new System.Net.Sockets.TcpClient();
+                var ar = c.BeginConnect(ip, port, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(timeoutMs, false)) return false;
+                c.EndConnect(ar);
+                return true;
+            }
+            catch { return false; }
+            finally { if (c != null) { try { c.Close(); } catch { } } }
+        }
+
         public ZkDevice()
         {
             _zk = new zkemkeeper.CZKEMClass();
@@ -25,8 +40,16 @@ namespace ZKAttendanceCleaner.Core
 
         public bool Connect(string ip, int port, string commPassword)
         {
+            if (!PortOpen(ip, port, 600))
+            {
+                LastErrorCode = -2; // 端口不可达：先做 TCP 探测，避免 SDK 在死 IP 上阻塞几十秒
+                Logger.Warn("连接 " + ip + ":" + port + " 失败：TCP 端口不可达");
+                return false;
+            }
+
             try
             {
+                try { _zk.SetCommuTimeOut(2); } catch { } // 连接阶段 2 秒超时，避免死 IP 卡住批量任务
                 if (!string.IsNullOrEmpty(commPassword))
                 {
                     int pwd;
@@ -38,6 +61,7 @@ namespace ZKAttendanceCleaner.Core
                 {
                     _machine = 1;
                     _zk.RegEvent(_machine, 65535);
+                    try { _zk.SetCommuTimeOut(10); } catch { } // 读取数据阶段恢复正常超时
                 }
                 else
                 {
@@ -142,6 +166,56 @@ namespace ZKAttendanceCleaner.Core
                 sb.Append(ch);
             }
             return sb.ToString().Trim();
+        }
+
+        /// <summary>
+        /// 统计设备人员/指纹/人脸/管理员数量。指纹按 fingerIndex 0~9 逐个探测模板是否存在，
+        /// 人脸只探测 index 0；老设备不支持时会返回 0，不会抛出。
+        /// </summary>
+        public DeviceStats GetStats(out string message)
+        {
+            message = "";
+            var stats = new DeviceStats();
+            if (!_connected) { message = "未连接"; return stats; }
+
+            try
+            {
+                var users = ListUsers();
+                foreach (var u in users)
+                {
+                    if (string.IsNullOrEmpty(u.EnrollNumber)) continue;
+                    stats.Users++;
+                    if (u.Privilege > 0) stats.Admins++;
+
+                    for (int i = 0; i < 10; i++)
+                    {
+                        try
+                        {
+                            int flag = 0, len = 0;
+                            string tmp = "";
+                            if (_zk.GetUserTmpExStr(_machine, u.EnrollNumber, i, out flag, out tmp, out len) && len > 0)
+                                stats.Fingerprints++;
+                        }
+                        catch { }
+                    }
+
+                    try
+                    {
+                        string face = "";
+                        int faceLen = 0;
+                        if (_zk.GetUserFaceStr(_machine, u.EnrollNumber, 0, ref face, ref faceLen) && faceLen > 0)
+                            stats.Faces++;
+                    }
+                    catch { }
+                }
+                message = stats.Describe();
+                return stats;
+            }
+            catch (Exception ex)
+            {
+                message = "统计异常：" + ex.Message;
+                return stats;
+            }
         }
 
         /// <summary>把设备时间同步为本机当前时间，并读回校验。</summary>
@@ -261,6 +335,13 @@ namespace ZKAttendanceCleaner.Core
                 message = "异常：" + ex.Message;
             }
             return list;
+        }
+
+        /// <summary>刷新 SDK 本地缓存（批量写入人员后让后续读取拿到最新数据）。</summary>
+        public void RefreshDataInternal()
+        {
+            if (!_connected) return;
+            try { _zk.RefreshData(_machine); } catch { }
         }
 
         /// <summary>把一条人员信息写回设备（姓名/密码/权限/启用），用于恢复。</summary>
