@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace ZKAttendanceCleaner.Core
@@ -50,6 +51,41 @@ namespace ZKAttendanceCleaner.Core
             }
             if (result.Count == 0) result.Add("192.168.1.");
             return result;
+        }
+
+        /// <summary>
+        /// 支持一次填多个网段：逗号/分号/空格分隔。
+        /// 每个网段可以是 192.168.1. 、192.168.1.0（按 /24 处理）、或 192.168.1.10-60。
+        /// </summary>
+        public static List<string> ExpandPrefixes(string text)
+        {
+            var all = new List<string>();
+            var seen = new HashSet<string>();
+            if (string.IsNullOrWhiteSpace(text)) return all;
+
+            var tokens = Regex.Split(text.Trim(), @"[\s,，;；]+");
+            foreach (var raw in tokens)
+            {
+                var token = raw.Trim();
+                if (token.Length == 0) continue;
+
+                // 把 192.168.1.0 这种“网络地址”写法归一成 192.168.1.
+                var parts = token.Split('.');
+                IPAddress addr;
+                if (parts.Length == 4 && parts[3] != "0" && IPAddress.TryParse(token, out addr))
+                {
+                    if (seen.Add(token)) all.Add(token);
+                    continue;
+                }
+                if (parts.Length == 4 && parts[3] == "0")
+                    token = parts[0] + "." + parts[1] + "." + parts[2] + ".";
+
+                foreach (var ip in ExpandPrefix(token))
+                {
+                    if (seen.Add(ip)) all.Add(ip);
+                }
+            }
+            return all;
         }
 
         public static List<string> ExpandPrefix(string prefix)

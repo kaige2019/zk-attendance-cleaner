@@ -27,8 +27,8 @@ namespace ZKAttendanceCleaner.Core
         /// <summary>删除时需要携带的 backup number，12 = 删除该用户全部登记数据。</summary>
         public int BackupNumber { get; set; } = 12;
 
-        /// <summary>扫描网段前缀，如 192.168.1.</summary>
-        public string ScanPrefix { get; set; } = "";
+        /// <summary>扫描网段，多个用逗号分隔；支持 192.168.1. / 192.168.1.0 / 192.168.1.10-60。</summary>
+        public string ScanPrefixes { get; set; } = "192.168.1.0,192.168.50.0,192.168.60.0,172.30.0.0,172.40.0.0";
 
         public int ScanTimeoutMs { get; set; } = 300;
 

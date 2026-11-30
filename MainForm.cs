@@ -50,7 +50,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.0";
+            Text = "中控考勤门禁批量管理工具 v2.1";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1040, 720);
             MinimumSize = new Size(900, 600);
@@ -89,8 +89,8 @@ namespace ZKAttendanceCleaner
 
             // 扫描条
             var scanPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(2, 6, 2, 2) };
-            scanPanel.Controls.Add(new Label { Text = "扫描网段", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-            txtScanPrefix = new TextBox { Width = 150, Text = "192.168.1." };
+            scanPanel.Controls.Add(new Label { Text = "扫描网段（逗号分隔多个）", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
+            txtScanPrefix = new TextBox { Width = 420, Text = "192.168.1.0,192.168.50.0,192.168.60.0,172.30.0.0,172.40.0.0" };
             scanPanel.Controls.Add(txtScanPrefix);
             scanPanel.Controls.Add(new Label { Text = "端口", AutoSize = true, Margin = new Padding(9, 6, 3, 3) });
             scanPanel.Controls.Add(new Label { Text = "4370", AutoSize = true, Margin = new Padding(3, 6, 9, 3), ForeColor = Color.DimGray });
@@ -355,9 +355,9 @@ namespace ZKAttendanceCleaner
             }
             catch { dtpAutoTime.Value = DateTime.Today.AddHours(18); }
 
-            txtScanPrefix.Text = string.IsNullOrWhiteSpace(_settings.ScanPrefix)
-                ? LanScanner.LocalPrefixes()[0]
-                : _settings.ScanPrefix;
+            txtScanPrefix.Text = string.IsNullOrWhiteSpace(_settings.ScanPrefixes)
+                ? string.Join(",", LanScanner.LocalPrefixes().ToArray())
+                : _settings.ScanPrefixes;
             txtScanTimeout.Text = _settings.ScanTimeoutMs.ToString();
 
             if (TaskSchedulerHelper.Exists(TaskSchedulerHelper.DefaultTaskName))
@@ -374,7 +374,7 @@ namespace ZKAttendanceCleaner
             _settings.AutoDeleteEnabled = chkAuto.Checked;
             _settings.AutoDeleteTime = dtpAutoTime.Value.ToString("HH:mm");
             _settings.DeleteByEnrollNumber = chkByEnroll.Checked;
-            _settings.ScanPrefix = txtScanPrefix.Text.Trim();
+            _settings.ScanPrefixes = txtScanPrefix.Text.Trim();
             int timeout;
             _settings.ScanTimeoutMs = int.TryParse(txtScanTimeout.Text, out timeout) && timeout > 0 ? timeout : 300;
             _settings.Save();
@@ -390,8 +390,8 @@ namespace ZKAttendanceCleaner
         private void BtnScan_Click(object sender, EventArgs e)
         {
             if (_busy) return;
-            var ips = LanScanner.ExpandPrefix(txtScanPrefix.Text);
-            if (ips.Count == 0) { MessageBox.Show("网段格式不对，例：192.168.1. 或 192.168.1.10-60"); return; }
+            var ips = LanScanner.ExpandPrefixes(txtScanPrefix.Text);
+            if (ips.Count == 0) { MessageBox.Show("网段格式不对，例：192.168.1.0,172.30.0.0 或 192.168.1.10-60"); return; }
 
             int timeout = int.Parse(txtScanTimeout.Text == "" ? "300" : txtScanTimeout.Text);
             int threads = int.Parse(txtScanThreads.Text == "" ? "64" : txtScanThreads.Text);
@@ -819,3 +819,4 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
