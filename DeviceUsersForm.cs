@@ -49,6 +49,14 @@ namespace ZKAttendanceCleaner
             _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Name", HeaderText = "姓名", Width = 180 });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Privilege", HeaderText = "权限", Width = 80 });
             _grid.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Enabled", HeaderText = "启用", Width = 80 });
+            _grid.CellFormatting += (s, e) =>
+            {
+                if (e.ColumnIndex == 3 && e.Value is bool)
+                {
+                    e.Value = ((bool)e.Value) ? "是" : "否";
+                    e.FormattingApplied = true;
+                }
+            };
 
             Controls.Add(_grid);
             Controls.Add(top);

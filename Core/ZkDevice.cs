@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading;
 
 namespace ZKAttendanceCleaner.Core
@@ -86,7 +87,7 @@ namespace ZKAttendanceCleaner.Core
             {
                 var u = new ZkUser();
                 u.EnrollNumber = enroll;
-                u.Name = name;
+                u.Name = FixNameEncoding(name);
                 u.Password = pwd;
                 u.Privilege = privilege;
                 u.Enabled = enabled;
@@ -98,6 +99,33 @@ namespace ZKAttendanceCleaner.Core
                 enabled = false;
             }
             return list;
+        }
+
+        /// <summary>
+        /// 部分设备/系统组合下，SDK 把 GBK 字节当成 Latin-1 字符返回（显示成 ÉÎÁó 之类）。
+        /// 这里检测"全是 0x80~0xFF 单字节字符"的字符串，按 GBK(936) 重新解码；正常中文原样返回。
+        /// </summary>
+        public static string FixNameEncoding(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name ?? "";
+            bool hasHigh = false;
+            foreach (var ch in name)
+            {
+                if (ch > 0xFF) return name; // 已经是正常 Unicode 中文，直接返回
+                if (ch >= 0x80) hasHigh = true;
+            }
+            if (!hasHigh) return name;
+            try
+            {
+                var bytes = new byte[name.Length];
+                for (int i = 0; i < name.Length; i++) bytes[i] = (byte)name[i];
+                var fixedText = Encoding.GetEncoding(936).GetString(bytes).TrimEnd('\0');
+                return fixedText;
+            }
+            catch
+            {
+                return name;
+            }
         }
 
         /// <summary>清空设备上的考勤记录（打卡流水）。</summary>
