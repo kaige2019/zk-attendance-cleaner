@@ -46,11 +46,19 @@ namespace ZKAttendanceCleaner
         private RichTextBox rtbLog;
         private System.Windows.Forms.Timer timerAuto;
 
+        // 升级页
+        private Label lblUpdateVersion, lblUpdateState;
+        private TextBox txtUpdateSource, txtUpdateToken;
+        private Button btnCheckUpdate, btnDoUpdate;
+        private RichTextBox rtbUpdateNotes;
+        private ReleaseInfo _latest;
+        private bool _checkingUpdate;
+
         public MainForm()
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.1";
+            Text = "中控考勤门禁批量管理工具 v2.2";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1040, 720);
             MinimumSize = new Size(900, 600);
@@ -71,6 +79,7 @@ namespace ZKAttendanceCleaner
             tabs.TabPages.Add(BuildSourcePage());
             tabs.TabPages.Add(BuildRunPage());
             tabs.TabPages.Add(BuildLogPage());
+            tabs.TabPages.Add(BuildUpdatePage());
             Controls.Add(tabs);
 
             timerAuto = new System.Windows.Forms.Timer { Interval = 30000 };
@@ -272,6 +281,162 @@ namespace ZKAttendanceCleaner
             return page;
         }
 
+        private TabPage BuildUpdatePage()
+        {
+            var page = new TabPage("升级");
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(6) };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 66));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var top = new Panel { Dock = DockStyle.Fill };
+            lblUpdateVersion = new Label { Text = "当前版本", AutoSize = true, Location = new Point(10, 10), Font = new Font("微软雅黑", 9f, FontStyle.Bold) };
+            top.Controls.Add(lblUpdateVersion);
+            top.Controls.Add(new Label { Text = "升级源（GitHub 仓库）", AutoSize = true, Location = new Point(10, 40) });
+            txtUpdateSource = new TextBox { Location = new Point(150, 36), Width = 400 };
+            top.Controls.Add(txtUpdateSource);
+            btnCheckUpdate = new Button { Text = "检查更新", Location = new Point(562, 34), Width = 100, Height = 26 };
+            btnCheckUpdate.Click += BtnCheckUpdate_Click;
+            top.Controls.Add(btnCheckUpdate);
+            var lnkRepo = new LinkLabel { Text = "打开仓库", AutoSize = true, Location = new Point(672, 40) };
+            lnkRepo.LinkClicked += (s, e) =>
+            {
+                try { System.Diagnostics.Process.Start("https://github.com/" + UpdateService.NormalizeRepo(txtUpdateSource.Text)); }
+                catch (Exception ex) { MessageBox.Show("打开失败：" + ex.Message); }
+            };
+            top.Controls.Add(lnkRepo);
+
+            var tokenRow = new Panel { Dock = DockStyle.Fill };
+            tokenRow.Controls.Add(new Label { Text = "访问令牌（私有仓库需要，可留空）", AutoSize = true, Location = new Point(10, 24) });
+            txtUpdateToken = new TextBox { Location = new Point(230, 20), Width = 320, UseSystemPasswordChar = true };
+            tokenRow.Controls.Add(txtUpdateToken);
+            btnDoUpdate = new Button { Text = "立即升级", Location = new Point(562, 18), Width = 100, Height = 26, Enabled = false };
+            btnDoUpdate.Click += BtnDoUpdate_Click;
+            tokenRow.Controls.Add(btnDoUpdate);
+            lblUpdateState = new Label { Text = "未检查", AutoSize = true, Location = new Point(672, 24), ForeColor = Color.DimGray };
+            tokenRow.Controls.Add(lblUpdateState);
+
+            var group = new GroupBox { Text = "更新信息", Dock = DockStyle.Fill };
+            rtbUpdateNotes = new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, BackColor = Color.White, Font = new Font("微软雅黑", 9f) };
+            group.Controls.Add(rtbUpdateNotes);
+
+            root.Controls.Add(top, 0, 0);
+            root.Controls.Add(tokenRow, 0, 1);
+            root.Controls.Add(group, 0, 2);
+            page.Controls.Add(root);
+            return page;
+        }
+
+        private void BtnCheckUpdate_Click(object sender, EventArgs e)
+        {
+            if (_checkingUpdate) return;
+            SaveSettingsFromUi();
+            var repo = UpdateService.NormalizeRepo(txtUpdateSource.Text);
+            var token = txtUpdateToken.Text;
+            _checkingUpdate = true;
+            btnCheckUpdate.Enabled = false;
+            btnDoUpdate.Enabled = false;
+            lblUpdateState.Text = "检查中…";
+            lblUpdateState.ForeColor = Color.DimGray;
+            rtbUpdateNotes.Clear();
+            Logger.Info("检查更新，升级源：" + repo);
+
+            Task.Run(() =>
+            {
+                try
+                {
+                    var latest = UpdateService.GetLatest(repo, token);
+                    SafeInvoke(() =>
+                    {
+                        _latest = latest;
+                        var newer = latest.Version > UpdateService.LocalVersion;
+                        lblUpdateState.Text = newer ? ("发现新版本 " + latest.Tag) : "已是最新版本";
+                        lblUpdateState.ForeColor = newer ? Color.ForestGreen : Color.DimGray;
+
+                        var sb = new StringBuilder();
+                        sb.AppendLine("当前版本：v" + FormatVersion(UpdateService.LocalVersion));
+                        sb.AppendLine("最新版本：" + latest.Tag + (latest.Version > UpdateService.LocalVersion ? "（可升级）" : "（无需升级）"));
+                        if (latest.AssetName != null)
+                            sb.AppendLine("安装包：" + latest.AssetName + "  " + (latest.AssetSize / 1024) + " KB");
+                        else
+                            sb.AppendLine("安装包：该版本没有 zip 资产，无法在线升级");
+                        sb.AppendLine();
+                        sb.AppendLine(latest.Notes ?? "");
+                        rtbUpdateNotes.Text = sb.ToString();
+                        btnDoUpdate.Enabled = newer && latest.HasAsset;
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Warn("检查更新失败：" + ex.Message);
+                    SafeInvoke(() =>
+                    {
+                        lblUpdateState.Text = "检查失败";
+                        lblUpdateState.ForeColor = Color.Firebrick;
+                        rtbUpdateNotes.Text = ex.Message +
+                            "\n\n若仓库是私有仓库，请在上方填写有 repo 读权限的访问令牌后重试。" +
+                            "\n（国内网络访问 api.github.com 可能不稳定）";
+                    });
+                }
+                finally
+                {
+                    _checkingUpdate = false;
+                    SafeInvoke(() => btnCheckUpdate.Enabled = true);
+                }
+            });
+        }
+
+        private void BtnDoUpdate_Click(object sender, EventArgs e)
+        {
+            if (_latest == null) return;
+            if (MessageBox.Show("即将下载并升级到 " + _latest.Tag + "。\n升级过程会关闭程序、替换 exe 并自动重启，是否继续？",
+                "确认升级", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+
+            btnDoUpdate.Enabled = false;
+            var info = _latest;
+            var token = txtUpdateToken.Text;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var file = UpdateService.Download(info, token,
+                        (pct, read) => SafeInvoke(() => lblUpdateState.Text = "下载中 " + pct + "%"));
+                    SafeInvoke(() =>
+                    {
+                        lblUpdateState.Text = "下载完成，准备替换";
+                        try
+                        {
+                            UpdateService.ApplyAndRestart(file);
+                            MessageBox.Show("升级包已就绪，程序将关闭并在几秒后自动重启。", "升级");
+                            Application.Exit();
+                        }
+                        catch (Exception ex)
+                        {
+                            lblUpdateState.Text = "升级失败：" + ex.Message;
+                            btnDoUpdate.Enabled = true;
+                        }
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("下载升级包失败：" + ex.Message);
+                    SafeInvoke(() =>
+                    {
+                        lblUpdateState.Text = "下载失败";
+                        MessageBox.Show("下载失败：" + ex.Message);
+                        btnDoUpdate.Enabled = true;
+                    });
+                }
+            });
+        }
+
+        private static string FormatVersion(Version v)
+        {
+            if (v == null) return "0.0.0";
+            return v.Revision > 0 ? v.ToString() : v.ToString(3);
+        }
+
         private TabPage BuildLogPage()
         {
             var page = new TabPage("日志");
@@ -360,6 +525,12 @@ namespace ZKAttendanceCleaner
                 : _settings.ScanPrefixes;
             txtScanTimeout.Text = _settings.ScanTimeoutMs.ToString();
 
+            txtUpdateSource.Text = string.IsNullOrWhiteSpace(_settings.UpdateSource)
+                ? UpdateService.DefaultSource
+                : _settings.UpdateSource;
+            txtUpdateToken.Text = _settings.UpdateToken;
+            lblUpdateVersion.Text = "当前版本：v" + FormatVersion(UpdateService.LocalVersion);
+
             if (TaskSchedulerHelper.Exists(TaskSchedulerHelper.DefaultTaskName))
                 lblTaskState.Text = "计划任务：已注册（" + TaskSchedulerHelper.DefaultTaskName + "）";
         }
@@ -375,6 +546,8 @@ namespace ZKAttendanceCleaner
             _settings.AutoDeleteTime = dtpAutoTime.Value.ToString("HH:mm");
             _settings.DeleteByEnrollNumber = chkByEnroll.Checked;
             _settings.ScanPrefixes = txtScanPrefix.Text.Trim();
+            _settings.UpdateSource = txtUpdateSource.Text.Trim();
+            _settings.UpdateToken = txtUpdateToken.Text;
             int timeout;
             _settings.ScanTimeoutMs = int.TryParse(txtScanTimeout.Text, out timeout) && timeout > 0 ? timeout : 300;
             _settings.Save();
@@ -819,4 +992,5 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
 

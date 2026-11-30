@@ -16,6 +16,7 @@
 | 执行清理 | 按工号（推荐）或卡号匹配设备登记号；先判断设备上是否存在该登记号，再调用 `SSR_DeleteEnrollData`；逐条记录结果与 SDK 错误码；结果自动保存 CSV |
 | 定时 | ① 程序内定时（每天 HH:mm，程序需常开）；② 注册 Windows 计划任务（`/silent` 静默执行，可无人值守） |
 | 日志 | `logs\zk-yyyyMMdd.log` 按天切分，`logs\result-*.csv` 保存本次删除明细，自动清理 30 天前日志 |
+| 升级 | 「升级」页填写 GitHub 升级源（默认 `kaige2019/zk-attendance-cleaner`），检查最新 Release → 比较版本 → 下载 zip 资产 → 自动替换 exe/dll 并重启；私有仓库可填访问令牌 |
 
 ## 目录结构
 
@@ -73,6 +74,15 @@ dotnet build -c Release
 - 默认填的是现场 5 个 /24 段：`192.168.1.0`、`192.168.50.0`、`192.168.60.0`、`172.30.0.0`、`172.40.0.0`，共 1270 个地址。
 - 分两阶段：先并行 TCP 探测 4370（默认 300ms 超时、64 线程，整轮约 10~20 秒），再对命中的地址用 zkemkeeper 连一次读取型号/序列号。
 
+## 升级
+
+1. 打开「升级」页，升级源默认 `kaige2019/zk-attendance-cleaner`（也可填 `https://github.com/owner/repo`）。
+2. 私有仓库需要在「访问令牌」里填一个有 repo 读权限的 PAT（加密保存，仅本机可解）。
+3. 点「检查更新」→ 读取 Releases 的最新版本并和本地版本比较；有新版本且带 zip 资产时「立即升级」可用。
+4. 点「立即升级」→ 下载到 `%TEMP%\zk-update` → 解压 exe/dll → 生成 `apply-update.bat` → 程序退出，脚本等待 2 秒后替换文件并重启。
+
+发布新版本的做法：在 GitHub 上打 tag（如 `v2.3.0`）并创建 Release，上传含 `ZKAttendanceCleaner.exe` 的 zip 资产，客户端即可在线升级。
+
 ## 已知限制
 
 - zkemkeeper 是 32 位 COM 组件，程序必须为 x86。
@@ -83,3 +93,4 @@ dotnet build -c Release
 
 - v2.0.0：反编译重构、设备自动发现、设备增删改、定时清理、日志与 CSV、GitHub 归档。
 - v2.1.0：扫描支持多网段（默认现场 5 个 /24 段，共 1270 个地址），自动去重；实测 5 段扫出 9 台开放 4370 的主机。
+- v2.2.0：新增「升级」页，升级源填 GitHub 仓库，支持检查 Release、下载资产、自动替换并重启。

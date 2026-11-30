@@ -32,6 +32,17 @@ namespace ZKAttendanceCleaner.Core
 
         public int ScanTimeoutMs { get; set; } = 300;
 
+        /// <summary>升级源：owner/repo 或 https://github.com/owner/repo。</summary>
+        public string UpdateSource { get; set; } = "kaige2019/zk-attendance-cleaner";
+        /// <summary>私有仓库下载升级包所需的访问令牌（加密保存，可留空）。</summary>
+        public string UpdateTokenCipher { get; set; } = "";
+
+        [XmlIgnore] public string UpdateToken
+        {
+            get { return Crypto.DecryptSafe(UpdateTokenCipher); }
+            set { UpdateTokenCipher = Crypto.Encrypt(value); }
+        }
+
         [XmlIgnore] public string DbPassword
         {
             get { return Crypto.DecryptSafe(DbPasswordCipher); }
