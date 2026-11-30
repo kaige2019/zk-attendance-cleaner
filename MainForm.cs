@@ -58,9 +58,9 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理工具 v2.2";
+            Text = "中控考勤门禁批量管理工具 v2.2.1";
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1040, 720);
+            ClientSize = new Size(1120, 740);
             MinimumSize = new Size(900, 600);
             Font = new Font("微软雅黑", 9f);
 
@@ -98,11 +98,10 @@ namespace ZKAttendanceCleaner
 
             // 扫描条
             var scanPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(2, 6, 2, 2) };
-            scanPanel.Controls.Add(new Label { Text = "扫描网段（逗号分隔多个）", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
-            txtScanPrefix = new TextBox { Width = 420, Text = "192.168.1.0,192.168.50.0,192.168.60.0,172.30.0.0,172.40.0.0" };
+            scanPanel.Controls.Add(new Label { Text = "扫描网段", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
+            txtScanPrefix = new TextBox { Width = 330, Text = "192.168.1.0,192.168.50.0,192.168.60.0,172.30.0.0,172.40.0.0" };
             scanPanel.Controls.Add(txtScanPrefix);
-            scanPanel.Controls.Add(new Label { Text = "端口", AutoSize = true, Margin = new Padding(9, 6, 3, 3) });
-            scanPanel.Controls.Add(new Label { Text = "4370", AutoSize = true, Margin = new Padding(3, 6, 9, 3), ForeColor = Color.DimGray });
+            scanPanel.Controls.Add(new Label { Text = "端口固定 4370", AutoSize = true, Margin = new Padding(9, 6, 9, 3), ForeColor = Color.DimGray });
             scanPanel.Controls.Add(new Label { Text = "超时(ms)", AutoSize = true, Margin = new Padding(3, 6, 3, 3) });
             txtScanTimeout = new TextBox { Width = 55, Text = "300" };
             scanPanel.Controls.Add(txtScanTimeout);
@@ -115,7 +114,7 @@ namespace ZKAttendanceCleaner
             btnStopScan = new Button { Text = "停止", Width = 60, Height = 26, Enabled = false };
             btnStopScan.Click += (s, e) => { if (_scanCts != null) _scanCts.Cancel(); };
             scanPanel.Controls.Add(btnStopScan);
-            progressBar1 = new ProgressBar { Width = 180, Height = 20, Margin = new Padding(9, 5, 3, 3) };
+            progressBar1 = new ProgressBar { Width = 130, Height = 20, Margin = new Padding(9, 5, 3, 3) };
             scanPanel.Controls.Add(progressBar1);
             lblScanState = new Label { Text = "就绪", AutoSize = true, Margin = new Padding(9, 6, 3, 3) };
             scanPanel.Controls.Add(lblScanState);
@@ -130,6 +129,9 @@ namespace ZKAttendanceCleaner
             MakeButton("打开日志目录", 110, (s, e) => System.Diagnostics.Process.Start(Logger.LogDirectory));
             btnPanel.Controls.AddRange(new Control[] { btnAddDevice, btnRemoveDevice, btnSaveDevices, btnTestConn, btnReadInfo });
             btnPanel.Controls.Add(MakeButton("打开日志目录", 110, (s, e) => System.Diagnostics.Process.Start(Logger.LogDirectory)));
+            // 进度条与状态放到按钮行右侧，避免挤压扫描输入框
+            btnPanel.Controls.Add(progressBar1);
+            btnPanel.Controls.Add(lblScanState);
 
             // 设备表格
             dgvDevices = new DataGridView
@@ -992,5 +994,7 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
+
 
 
