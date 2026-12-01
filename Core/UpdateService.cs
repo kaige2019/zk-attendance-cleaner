@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Reflection;
@@ -344,6 +345,7 @@ namespace ZKAttendanceCleaner.Core
 
             var exeName = Path.GetFileName(Application1.ExePath);
             var dllName = "Interop.zkemkeeper.dll";
+            var extraNames = new[] { "System.Data.SQLite.dll", "SQLite.Interop.dll" };
 
             using (var zip = System.IO.Compression.ZipFile.OpenRead(zipPath))
             {
@@ -352,7 +354,8 @@ namespace ZKAttendanceCleaner.Core
                     var name = Path.GetFileName(entry.FullName);
                     if (name.Equals(exeName, StringComparison.OrdinalIgnoreCase)
                         || name.Equals(dllName, StringComparison.OrdinalIgnoreCase)
-                        || name.Equals("README.md", StringComparison.OrdinalIgnoreCase))
+                        || name.Equals("README.md", StringComparison.OrdinalIgnoreCase)
+                        || extraNames.Any(x => name.Equals(x, StringComparison.OrdinalIgnoreCase)))
                     {
                         var target = Path.Combine(work, name);
                         entry.ExtractToFile(target, true);
@@ -372,6 +375,11 @@ namespace ZKAttendanceCleaner.Core
             sb.AppendLine("copy /y \"" + Path.Combine(work, exeName) + "\" \"" + appDir + "\\" + exeName + "\" >> \"" + log + "\" 2>&1");
             if (File.Exists(Path.Combine(work, dllName)))
                 sb.AppendLine("copy /y \"" + Path.Combine(work, dllName) + "\" \"" + appDir + "\\" + dllName + "\" >> \"" + log + "\" 2>&1");
+            foreach (var extra in extraNames)
+            {
+                if (File.Exists(Path.Combine(work, extra)))
+                    sb.AppendLine("copy /y \"" + Path.Combine(work, extra) + "\" \"" + appDir + "\\" + extra + "\" >> \"" + log + "\" 2>&1");
+            }
             if (File.Exists(Path.Combine(work, "README.md")))
                 sb.AppendLine("copy /y \"" + Path.Combine(work, "README.md") + "\" \"" + appDir + "\\README.md\" >> \"" + log + "\" 2>&1");
             sb.AppendLine("start \"\" \"" + Path.Combine(appDir, exeName) + "\"");

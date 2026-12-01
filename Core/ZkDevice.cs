@@ -439,6 +439,97 @@ namespace ZKAttendanceCleaner.Core
             }
         }
 
+        /// <summary>读取一名人员全部指纹模板（10 个指纹位）。</summary>
+        public List<FingerprintTemplate> ReadFingerprints(string enrollNumber, out string message)
+        {
+            message = "";
+            var list = new List<FingerprintTemplate>();
+            if (!_connected) { message = "未连接"; return list; }
+            if (string.IsNullOrEmpty(enrollNumber)) { message = "登记号为空"; return list; }
+            for (int i = 0; i < 10; i++)
+            {
+                try
+                {
+                    int flag = 0, len = 0;
+                    string tmp = "";
+                    if (_zk.GetUserTmpExStr(_machine, enrollNumber, i, out flag, out tmp, out len) && len > 0
+                        && !string.IsNullOrEmpty(tmp))
+                    {
+                        list.Add(new FingerprintTemplate
+                        {
+                            EnrollNumber = enrollNumber,
+                            FingerIndex = i,
+                            Flag = flag,
+                            TmpData = tmp,
+                            TmpLength = len,
+                            CapturedAt = DateTime.Now
+                        });
+                    }
+                }
+                catch { }
+            }
+            message = "读取到 " + list.Count + " 枚指纹";
+            return list;
+        }
+
+        /// <summary>读取设备全部人员的指纹模板；指纹位 0~9。</summary>
+        public List<FingerprintTemplate> ReadAllFingerprints(Action<string> log, out string message)
+        {
+            message = "";
+            var all = new List<FingerprintTemplate>();
+            if (!_connected) { message = "未连接"; return all; }
+            var users = ListUsers();
+            foreach (var u in users)
+            {
+                if (string.IsNullOrEmpty(u.EnrollNumber)) continue;
+                string msg;
+                var fps = ReadFingerprints(u.EnrollNumber, out msg);
+                foreach (var f in fps)
+                {
+                    f.EnrollNumber = u.EnrollNumber;
+                    all.Add(f);
+                }
+                if (log != null) log(u.EnrollNumber + " " + u.Name + "：" + fps.Count + " 枚");
+            }
+            message = "共读取 " + all.Count + " 枚指纹（" + users.Count + " 人）";
+            return all;
+        }
+
+        /// <summary>把本地指纹模板写入设备。Flag 使用源设备返回的标志。</summary>
+        public bool WriteFingerprint(string enrollNumber, int fingerIndex, int flag, string tmpData, out string message)
+        {
+            message = "";
+            if (!_connected) { message = "未连接"; return false; }
+            if (string.IsNullOrEmpty(enrollNumber) || string.IsNullOrEmpty(tmpData))
+            {
+                message = "登记号或指纹模板为空";
+                return false;
+            }
+            try
+            {
+                bool ok = _zk.SetUserTmpExStr(_machine, enrollNumber, fingerIndex, flag, tmpData);
+                if (!ok)
+                {
+                    // 兼容旧固件：没有 Ex 接口时退回 SSR_SetUserTmpStr
+                    try { ok = _zk.SSR_SetUserTmpStr(_machine, enrollNumber, fingerIndex, tmpData); }
+                    catch { ok = false; }
+                }
+                if (!ok)
+                {
+                    int code = 0;
+                    _zk.GetLastError(ref code);
+                    LastErrorCode = code;
+                    message = "写入指纹失败，错误码=" + code;
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                message = "写入指纹异常：" + ex.Message;
+                return false;
+            }
+        }
+
         public void Disconnect()
         {
             try

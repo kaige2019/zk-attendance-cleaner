@@ -24,11 +24,22 @@ namespace ZKAttendanceCleaner.Core
         /// </summary>
         public static List<Staff> FromSql(AppSettings s)
         {
+            return QuerySql(s, "state='F'", "离职");
+        }
+
+        /// <summary>读取在职人员（state 不是 F）。</summary>
+        public static List<Staff> FromSqlActive(AppSettings s)
+        {
+            return QuerySql(s, "(state<>'F' OR state IS NULL OR state='')", "在职");
+        }
+
+        private static List<Staff> QuerySql(AppSettings s, string where, string label)
+        {
             var list = new List<Staff>();
             using (var conn = new SqlConnection(BuildConnectionString(s)))
             {
                 conn.Open();
-                var sql = "select * from emp where state='F'";
+                var sql = "select * from emp where " + where;
                 using (var cmd = new SqlCommand(sql, conn))
                 using (var reader = cmd.ExecuteReader())
                 {
@@ -41,6 +52,7 @@ namespace ZKAttendanceCleaner.Core
                         st.Name = GetCell(reader, map, "name", "姓名", "emp_name", "real_name");
                         st.CardNo = GetCell(reader, map, "emp_card_no", "card_no", "cardno", "卡号", "card");
                         st.State = GetCell(reader, map, "state", "状态", "emp_state");
+                        st.Department = GetCell(reader, map, "dept", "department", "部门", "dept_name", "org_name");
                         st.LeaveDate = GetCell(reader, map, "leave_date", "resign_date", "dimission_date",
                             "quit_date", "leave_time", "离职日期", "离职时间", "离厂日期", "dimission");
                         if (string.IsNullOrWhiteSpace(st.EmpId)) st.EmpId = GuessFirstCell(reader);
@@ -48,7 +60,7 @@ namespace ZKAttendanceCleaner.Core
                     } while (reader.Read());
                 }
             }
-            Logger.Info("从数据库读取离职人员 " + list.Count + " 人（state='F' 即离职）");
+            Logger.Info("从数据库读取" + label + "人员 " + list.Count + " 人");
             return list;
         }
 

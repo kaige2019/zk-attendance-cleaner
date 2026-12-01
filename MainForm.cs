@@ -44,6 +44,14 @@ namespace ZKAttendanceCleaner
         private Label lblDbState;
         private Label lblStaffCount;
         private DataGridView dgvStaff;
+        private List<Staff> _activeStaff = new List<Staff>();
+        private List<Staff> _activeView = new List<Staff>();
+        private BindingSource _activeSource;
+        private DataGridView dgvActiveStaff;
+        private TextBox txtActiveSearch;
+        private ComboBox cmbActiveState;
+        private Label lblActiveCount;
+        private bool _loadingActive;
         private Button btnTestDb, btnLoadDb, btnBrowseExcel, btnLoadExcel, btnSaveSource;
 
         // 执行页
@@ -85,12 +93,13 @@ namespace ZKAttendanceCleaner
         private TabControl tabMain;
         private Image _brandLogo;
         private ToggleSwitch _toggleAutoConnect;
+        private Label lblLocalDb;
 
         public MainForm()
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.7";
+            Text = "中控考勤门禁批量管理平台 v2.5.0";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -258,6 +267,7 @@ namespace ZKAttendanceCleaner
             tabMain = tabs;
             tabs.TabPages.Add(BuildDevicePage());
             tabs.TabPages.Add(BuildSourcePage());
+            tabs.TabPages.Add(BuildActiveStaffPage());
             tabs.TabPages.Add(BuildUploadPage());
             tabs.TabPages.Add(BuildRunPage());
             tabs.TabPages.Add(BuildMaintenancePage());
@@ -266,8 +276,8 @@ namespace ZKAttendanceCleaner
             tabs.TabPages.Add(BuildSettingsPage());
 
             _nav = new NavButton[tabs.TabCount];
-            string[] names = { "设备管理", "数据源", "人员上传", "定时与执行", "设备维护", "设置" };
-            int[] navPages = { 0, 1, 2, 3, 4, 7 };
+            string[] names = { "设备管理", "数据源", "在职人员清单", "人员上传", "定时与执行", "设备维护", "设置" };
+            int[] navPages = { 0, 1, 2, 3, 4, 5, 8 };
             // Dock Top 后加的先置顶，倒序添加保证顺序
             for (int i = names.Length - 1; i >= 0; i--)
             {
@@ -288,6 +298,7 @@ namespace ZKAttendanceCleaner
 
             StylePages(tabs);
             ShowPage(0);
+            RefreshLocalDbCard();
 
             timerAuto = new System.Windows.Forms.Timer { Interval = 30000 };
             timerAuto.Tick += TimerAuto_Tick;
@@ -348,12 +359,21 @@ namespace ZKAttendanceCleaner
             if (tabMain == null || index < 0 || index >= tabMain.TabCount) return;
             tabMain.SelectedIndex = index;
             for (int i = 0; i < _nav.Length; i++)
-                if (_nav[i] != null) _nav[i].Selected = (i == index || (i == 7 && index >= 5));
-            if (index == 2) ShowHeaderStatus("人员上传：把名单或自定义人员写入设备");
-            else if (index == 3) ShowHeaderStatus("定时与执行：每日 19:00 校时 + 删离职");
-            else if (index == 5) ShowHeaderStatus("运行日志：连接、统计、删除与异常诊断记录");
-            else if (index == 6) ShowHeaderStatus("在线升级：检查 GitHub 最新版本");
-            else if (index == 7) ShowHeaderStatus("设置：启动行为、运行日志与在线升级");
+                if (_nav[i] != null) _nav[i].Selected = (i == index || (i == 8 && index >= 6));
+            if (index == 2)
+            {
+                ShowHeaderStatus("在职人员清单：从数据源读取在职人员，可筛选并加入上传");
+                if (_activeStaff == null || _activeStaff.Count == 0) LoadActiveStaff();
+            }
+            else if (index == 3) ShowHeaderStatus("人员上传：从数据源取人、勾选上传、只传设备缺失人员");
+            else if (index == 4) ShowHeaderStatus("定时与执行：每日 19:00 校时 + 删离职");
+            else if (index == 6) ShowHeaderStatus("运行日志：连接、统计、删除与异常诊断记录");
+            else if (index == 7) ShowHeaderStatus("在线升级：检查 GitHub 最新版本");
+            else if (index == 8)
+            {
+                ShowHeaderStatus("设置：启动行为、本地数据库、运行日志与在线升级");
+                RefreshLocalDbCard();
+            }
             else RefreshHeaderStatus();
         }
 
@@ -510,6 +530,8 @@ namespace ZKAttendanceCleaner
             };
             var miUsers = new ToolStripMenuItem("人员清单");
             miUsers.Click += (s, e) => BtnReadInfo_Click(null, null);
+            var miFinger = new ToolStripMenuItem("备份指纹到本地库");
+            miFinger.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) BackupFingerprints(d); };
             var miPing = new ToolStripMenuItem("Ping 测试");
             miPing.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) PingDevice(d); };
             var miDiag = new ToolStripMenuItem("查看连接诊断");
@@ -520,7 +542,7 @@ namespace ZKAttendanceCleaner
                 MessageBox.Show(string.IsNullOrEmpty(d.LastError) ? ("当前状态：" + d.State) : d.LastError, "连接诊断 - " + d.Display,
                     MessageBoxButtons.OK, d.State == "已连接" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             };
-            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miPing, miDiag });
+            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miFinger, miPing, miDiag });
             deviceMenu.Items.Add(new ToolStripSeparator());
             var miSelectAllDevices = new ToolStripMenuItem("全选设备");
             miSelectAllDevices.Click += (s, e) => BtnSelectAll_Click(null, null);
@@ -664,6 +686,134 @@ namespace ZKAttendanceCleaner
             return page;
         }
 
+        private TabPage BuildActiveStaffPage()
+        {
+            var page = new TabPage("在职人员清单");
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(0) };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 114));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var toolsCard = new Card("在职人员清单") { Dock = DockStyle.Fill, Padding = new Padding(16, 44, 16, 12) };
+            var tools = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 8, RowCount = 2 };
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 46));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 240));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132));
+            tools.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            tools.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            tools.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+
+            tools.Controls.Add(new Label { Text = "查找", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Skin.Muted }, 0, 0);
+            txtActiveSearch = new TextBox { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 8, 0) };
+            txtActiveSearch.TextChanged += (s, e) => ApplyActiveFilter();
+            tools.Controls.Add(txtActiveSearch, 1, 0);
+
+            tools.Controls.Add(new Label { Text = "状态", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Skin.Muted }, 2, 0);
+            cmbActiveState = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 8, 0) };
+            cmbActiveState.Items.Add("全部状态");
+            cmbActiveState.SelectedIndex = 0;
+            cmbActiveState.SelectedIndexChanged += (s, e) => ApplyActiveFilter();
+            tools.Controls.Add(cmbActiveState, 3, 0);
+
+            var btnRefresh = MakeButton("刷新", 82, BtnActiveRefresh_Click);
+            btnRefresh.Dock = DockStyle.Fill; btnRefresh.Margin = new Padding(0, 0, 8, 0);
+            tools.Controls.Add(btnRefresh, 4, 0);
+            var btnAll = MakeButton("全选", 82, (s, e) => SelectActive(true));
+            btnAll.Dock = DockStyle.Fill; btnAll.Margin = new Padding(0, 0, 8, 0);
+            tools.Controls.Add(btnAll, 5, 0);
+            var btnUpload = MakeButton("加入上传清单", 122, BtnActiveToUpload_Click);
+            btnUpload.Dock = DockStyle.Fill; btnUpload.Margin = new Padding(0, 0, 8, 0);
+            tools.Controls.Add(btnUpload, 6, 0);
+
+            lblActiveCount = new Label
+            {
+                Text = "显示 0 / 共 0 人",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Skin.Accent,
+                Font = Skin.FontUi(9f)
+            };
+            tools.Controls.Add(lblActiveCount, 1, 1);
+            tools.SetColumnSpan(lblActiveCount, 4);
+            var tip = new Label
+            {
+                Text = "来源：数据源 emp 表 state≠F 的人员；未配置数据库时显示本地库缓存。勾选后可加入人员上传。",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = Skin.Muted,
+                Font = Skin.FontUi(8.5f)
+            };
+            tools.Controls.Add(tip, 5, 1);
+            tools.SetColumnSpan(tip, 3);
+            toolsCard.Controls.Add(tools);
+
+            var listCard = new Card("人员明细") { Dock = DockStyle.Fill, Padding = new Padding(14, 44, 14, 12) };
+            dgvActiveStaff = new DataGridView
+            {
+                Dock = DockStyle.Fill,
+                AutoGenerateColumns = false,
+                AllowUserToAddRows = false,
+                RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = true,
+                BackgroundColor = Color.White
+            };
+            var chk = new DataGridViewCheckBoxColumn
+            {
+                Name = "Selected",
+                HeaderText = "选择",
+                DataPropertyName = "Selected",
+                Width = 46,
+                FillWeight = 32,
+                MinimumWidth = 44,
+                FlatStyle = FlatStyle.Flat
+            };
+            dgvActiveStaff.Columns.Add(chk);
+            AddTextColumn(dgvActiveStaff, "EmpId", "工号", 110);
+            AddTextColumn(dgvActiveStaff, "Name", "姓名", 110);
+            AddTextColumn(dgvActiveStaff, "CardNo", "卡号", 120);
+            AddTextColumn(dgvActiveStaff, "State", "状态", 70);
+            AddTextColumn(dgvActiveStaff, "Department", "部门", 120);
+            AddTextColumn(dgvActiveStaff, "LocalFingerprintCount", "本地指纹", 90);
+            _activeSource = new BindingSource { DataSource = _activeView };
+            dgvActiveStaff.DataSource = _activeSource;
+            foreach (DataGridViewColumn col in dgvActiveStaff.Columns)
+            {
+                col.FillWeight = Math.Max(50, col.Width);
+                if (col.Name != "Selected") col.MinimumWidth = 70;
+            }
+            dgvActiveStaff.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvActiveStaff.CurrentCellDirtyStateChanged += (s, e) =>
+            {
+                if (dgvActiveStaff.IsCurrentCellDirty) dgvActiveStaff.CommitEdit(DataGridViewDataErrorContexts.Commit);
+            };
+            dgvActiveStaff.CellValueChanged += (s, e) =>
+            {
+                if (e.ColumnIndex == 0) UpdateActiveCount();
+            };
+            dgvActiveStaff.DataBindingComplete += (s, e) => UpdateActiveCount();
+            var menu = new ContextMenuStrip();
+            var miAll = new ToolStripMenuItem("全选当前筛选");
+            miAll.Click += (s, e) => SelectActive(true);
+            var miNone = new ToolStripMenuItem("取消全选当前筛选");
+            miNone.Click += (s, e) => SelectActive(false);
+            var miCopy = new ToolStripMenuItem("复制选中行");
+            miCopy.Click += (s, e) => CopySelectedRows(dgvActiveStaff);
+            menu.Items.AddRange(new ToolStripItem[] { miAll, miNone, miCopy });
+            dgvActiveStaff.ContextMenuStrip = menu;
+            listCard.Controls.Add(dgvActiveStaff);
+
+            root.Controls.Add(toolsCard, 0, 0);
+            root.Controls.Add(new Panel { Dock = DockStyle.Fill }, 0, 1);
+            root.Controls.Add(listCard, 0, 2);
+            page.Controls.Add(root);
+            return page;
+        }
+
         private TabPage BuildUploadPage()
         {
             var page = new TabPage("人员上传");
@@ -745,11 +895,16 @@ namespace ZKAttendanceCleaner
 
         private void OpenUploadDialog(IList<Device> targets)
         {
+            OpenUploadDialog(targets, _staff);
+        }
+
+        private void OpenUploadDialog(IList<Device> targets, IList<Staff> staff)
+        {
             if (_devices.Count == 0) { MessageBox.Show("设备列表为空，请先新增或搜索设备", "提示"); return; }
             List<Device> list;
             if (targets != null && targets.Count > 0) list = new List<Device>(targets);
             else list = new List<Device>(_devices);
-            using (var f = new UploadUsersForm(list, _staff))
+            using (var f = new UploadUsersForm(list, staff == null ? new List<Staff>() : new List<Staff>(staff), _settings))
             {
                 f.ShowDialog(this);
             }
@@ -1531,8 +1686,10 @@ namespace ZKAttendanceCleaner
         private TabPage BuildSettingsPage()
         {
             var page = new TabPage("设置");
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(0) };
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(0) };
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 158));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -1575,14 +1732,41 @@ namespace ZKAttendanceCleaner
             autoCard.Controls.Add(autoGrid);
             root.Controls.Add(autoCard, 0, 0);
 
+            var localCard = new Card("本地单机数据库（SQLite）") { Dock = DockStyle.Fill, Padding = new Padding(18, 46, 18, 10) };
+            lblLocalDb = new Label
+            {
+                Text = "正在检测…",
+                AutoSize = false,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.TopLeft,
+                ForeColor = Skin.Muted,
+                Font = Skin.FontUi(9f)
+            };
+            localCard.Controls.Add(lblLocalDb);
+            var localButtons = new Panel { Dock = DockStyle.Bottom, Height = 34 };
+            var btnLogs = new FlatButton("删除日志") { Location = new Point(0, 2), Width = 104, Height = 28 };
+            btnLogs.Click += (s, e) => { using (var f = new DeleteLogForm()) f.ShowDialog(this); RefreshLocalDbCard(); };
+            localButtons.Controls.Add(btnLogs);
+            var btnOpenDb = new FlatButton("打开数据目录") { Location = new Point(114, 2), Width = 116, Height = 28 };
+            btnOpenDb.Click += (s, e) =>
+            {
+                try { System.Diagnostics.Process.Start("explorer.exe", LocalStore.DataDir); } catch { }
+            };
+            localButtons.Controls.Add(btnOpenDb);
+            var btnRefreshDb = new FlatButton("刷新统计") { Location = new Point(240, 2), Width = 100, Height = 28 };
+            btnRefreshDb.Click += (s, e) => RefreshLocalDbCard();
+            localButtons.Controls.Add(btnRefreshDb);
+            localCard.Controls.Add(localButtons);
+            root.Controls.Add(localCard, 0, 2);
+
             var menuCard = new Card("设置菜单") { Dock = DockStyle.Fill, Padding = new Padding(18, 46, 18, 16) };
             var menu = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             menu.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
             menu.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
-            menu.Controls.Add(MakeSettingsLink("运行日志", "查看连接、统计、删除和异常诊断记录", (s, e) => ShowPage(5)), 0, 0);
-            menu.Controls.Add(MakeSettingsLink("在线升级", "检查 GitHub 最新版本并一键升级", (s, e) => ShowPage(6)), 0, 1);
+            menu.Controls.Add(MakeSettingsLink("运行日志", "查看连接、统计、删除和异常诊断记录", (s, e) => ShowPage(6)), 0, 0);
+            menu.Controls.Add(MakeSettingsLink("在线升级", "检查 GitHub 最新版本并一键升级", (s, e) => ShowPage(7)), 0, 1);
             menuCard.Controls.Add(menu);
-            root.Controls.Add(menuCard, 0, 2);
+            root.Controls.Add(menuCard, 0, 4);
 
             page.Controls.Add(root);
             return page;
@@ -1643,6 +1827,23 @@ namespace ZKAttendanceCleaner
             inner.Controls.Add(arrow, 1, 0);
             row.Controls.Add(inner);
             return row;
+        }
+
+        private void RefreshLocalDbCard()
+        {
+            if (lblLocalDb == null) return;
+            if (LocalStore.Available)
+            {
+                lblLocalDb.ForeColor = Skin.Muted;
+                lblLocalDb.Text = "数据库：data\\zk-local.db（程序目录，便于随程序备份）\r\n" +
+                    "人员缓存 " + LocalStore.CountStaff() + " 人 · 指纹 " + LocalStore.CountFingerprints() +
+                    " 枚 · 删除日志 " + LocalStore.CountDeleteLogs() + " 条 · 上传日志 " + LocalStore.CountUploadLogs() + " 条";
+            }
+            else
+            {
+                lblLocalDb.ForeColor = Skin.Danger;
+                lblLocalDb.Text = "本地数据库不可用：" + LocalStore.LastError;
+            }
         }
 
         private void ToggleAutoConnect_CheckedChanged(object sender, EventArgs e)
@@ -2239,9 +2440,10 @@ namespace ZKAttendanceCleaner
                 MessageBox.Show("当前正在执行设备任务：" + (lblScanState != null ? lblScanState.Text : "请稍候") + "\n\n请等任务完成后再预检。", "预检暂不可用");
                 return;
             }
-            if (_staff == null || _staff.Count == 0)
+            var hasDb = !string.IsNullOrWhiteSpace(_settings.DbServer) && !string.IsNullOrWhiteSpace(_settings.DbName);
+            if (!hasDb && (_staff == null || _staff.Count == 0))
             {
-                MessageBox.Show("请先在“数据源”页读取离职名单", "提示");
+                MessageBox.Show("数据源未配置，且当前没有离职名单。请先到“数据源”页配置数据库或读取文件。", "提示");
                 return;
             }
             var devices = _devices.Where(d => d.Enabled).ToList();
@@ -2252,22 +2454,54 @@ namespace ZKAttendanceCleaner
             }
 
             _busy = true;
-            ShowHeaderStatus("预检中：正在比对设备人员与离职名单…");
+            ShowHeaderStatus("预检中：自动读取数据源离职名单…");
             var items = new List<CleanPlanItem>();
             var settings = _settings;
-            var staff = _staff;
+            var currentStaff = _staff == null ? new List<Staff>() : new List<Staff>(_staff);
             Task.Run(() =>
             {
                 string summary;
-                try
+                var staff = currentStaff;
+                var readError = "";
+                if (hasDb)
                 {
-                    summary = CleanupEngine.Preview(devices, staff, settings,
-                        it => { lock (items) items.Add(it); },
-                        line => Logger.Info("[预检] " + line));
+                    try
+                    {
+                        staff = StaffSource.FromSql(settings);
+                        LocalStore.UpsertStaff(staff, "预检自动读取");
+                        var loaded = staff;
+                        SafeInvoke(() =>
+                        {
+                            _staff = loaded;
+                            if (dgvStaff != null) { dgvStaff.DataSource = new BindingSource { DataSource = _staff }; dgvStaff.Refresh(); }
+                            if (lblStaffCount != null)
+                                lblStaffCount.Text = "名单人数：" + loaded.Count + " 人（离职 " + loaded.Count(x => string.Equals(x.State, "F", StringComparison.OrdinalIgnoreCase)) + " 人）";
+                            if (lblDbState != null) { lblDbState.Text = "已读取 " + loaded.Count + " 人"; lblDbState.ForeColor = Color.ForestGreen; }
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        readError = ex.Message;
+                        Logger.Warn("预检自动读取离职名单失败，改用当前名单：" + ex.Message);
+                    }
                 }
-                catch (Exception ex)
+                if (staff.Count == 0)
                 {
-                    summary = "预检失败：" + ex.Message;
+                    summary = "未能读取到离职名单" + (readError.Length > 0 ? "：" + readError : "。请先在数据源页读取。");
+                }
+                else
+                {
+                    try
+                    {
+                        summary = CleanupEngine.Preview(devices, staff, settings,
+                            it => { lock (items) items.Add(it); },
+                            line => Logger.Info("[预检] " + line));
+                        if (readError.Length > 0) summary += "\n（数据源读取失败，已使用当前名单：" + readError + "）";
+                    }
+                    catch (Exception ex)
+                    {
+                        summary = "预检失败：" + ex.Message;
+                    }
                 }
                 SafeInvoke(() =>
                 {
@@ -2288,6 +2522,55 @@ namespace ZKAttendanceCleaner
         private void RunDeviceOp(Device dev)
         {
             ConnectDeviceSingle(dev);
+        }
+
+        /// <summary>把设备全部人员指纹模板下载到本地 SQLite，供上传到其他设备使用。</summary>
+        private void BackupFingerprints(Device dev)
+        {
+            if (_busy) { MessageBox.Show("当前正在执行设备任务，请稍候。", "提示"); return; }
+            _busy = true;
+            ShowHeaderStatus("正在下载 " + dev.Display + " 的指纹…");
+            Task.Run(() =>
+            {
+                string msg = "";
+                int saved = 0;
+                try
+                {
+                    var list = ZkDevice.RunSta(() =>
+                    {
+                        ZkDevice zk = null;
+                        try
+                        {
+                            zk = new ZkDevice();
+                            if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                                throw new Exception("连接失败，错误码=" + zk.LastErrorCode);
+                            var fps = zk.ReadAllFingerprints(line => Logger.Info("[指纹备份] " + dev.Display + " " + line), out msg);
+                            foreach (var f in fps)
+                            {
+                                f.DeviceKey = dev.Key;
+                                f.DeviceName = dev.Name;
+                                f.Ip = dev.Ip;
+                            }
+                            return fps;
+                        }
+                        finally { if (zk != null) zk.Dispose(); }
+                    });
+                    saved = LocalStore.SaveFingerprints(list);
+                    Logger.Info("指纹备份完成：" + dev.Display + " " + msg + "，写入本地 " + saved + " 枚");
+                }
+                catch (Exception ex)
+                {
+                    msg = ex.Message;
+                    Logger.Warn("指纹备份失败：" + dev.Display + " " + ex.Message);
+                }
+                SafeInvoke(() =>
+                {
+                    _busy = false;
+                    RefreshHeaderStatus();
+                    MessageBox.Show("设备：" + dev.Display + "\n" + (saved > 0 ? "已保存 " + saved + " 枚指纹到本地库。" : "没有保存到指纹。") +
+                        (string.IsNullOrEmpty(msg) ? "" : "\n" + msg), "指纹备份");
+                });
+            });
         }
 
         private static string PingText(Device dev, int timeoutMs)
@@ -2569,6 +2852,132 @@ namespace ZKAttendanceCleaner
             LoadStaff(() => StaffSource.FromFile(path));
         }
 
+        private void BtnActiveRefresh_Click(object sender, EventArgs e)
+        {
+            LoadActiveStaff();
+        }
+
+        private void LoadActiveStaff()
+        {
+            if (_loadingActive) return;
+            _loadingActive = true;
+            if (lblActiveCount != null)
+            {
+                lblActiveCount.Text = "正在读取在职人员…";
+                lblActiveCount.ForeColor = Skin.Muted;
+            }
+            Task.Run(() =>
+            {
+                List<Staff> list = null;
+                string source = "";
+                Exception error = null;
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(_settings.DbServer) && !string.IsNullOrWhiteSpace(_settings.DbName))
+                    {
+                        list = StaffSource.FromSqlActive(_settings);
+                        source = "数据源";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                    Logger.Warn("读取在职人员失败，改用本地库：" + ex.Message);
+                }
+                if (list == null || list.Count == 0)
+                {
+                    list = LocalStore.GetStaff().Where(x => !string.Equals(x.State, "F", StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (source.Length == 0) source = "本地库";
+                }
+                if (list.Count > 0) LocalStore.UpsertStaff(list, source);
+                var finalList = list;
+                var finalSource = source;
+                var finalError = error;
+                SafeInvoke(() =>
+                {
+                    _activeStaff = finalList;
+                    foreach (var s in _activeStaff) s.LocalFingerprintCount = LocalStore.CountFingerprintsForEnroll(s.EmpId);
+                    FillActiveStates();
+                    ApplyActiveFilter();
+                    if (lblActiveCount != null)
+                    {
+                        lblActiveCount.ForeColor = finalError == null ? Skin.Accent : Skin.Warn;
+                        lblActiveCount.Text = "显示 " + _activeView.Count + " / 共 " + _activeStaff.Count + " 人" +
+                            (finalError == null ? "" : "（数据源失败，显示本地库）");
+                    }
+                    ShowHeaderStatus("在职人员清单：" + finalSource + " " + finalList.Count + " 人");
+                    _loadingActive = false;
+                });
+            });
+        }
+
+        private void FillActiveStates()
+        {
+            if (cmbActiveState == null) return;
+            var current = cmbActiveState.SelectedItem == null ? "全部状态" : cmbActiveState.SelectedItem.ToString();
+            var states = _activeStaff.Select(x => string.IsNullOrWhiteSpace(x.State) ? "空" : x.State)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToList();
+            cmbActiveState.Items.Clear();
+            cmbActiveState.Items.Add("全部状态");
+            foreach (var st in states) cmbActiveState.Items.Add(st);
+            var idx = cmbActiveState.Items.IndexOf(current);
+            cmbActiveState.SelectedIndex = idx >= 0 ? idx : 0;
+        }
+
+        private void ApplyActiveFilter()
+        {
+            if (_activeStaff == null) _activeStaff = new List<Staff>();
+            var q = txtActiveSearch == null ? "" : txtActiveSearch.Text.Trim();
+            var state = cmbActiveState == null || cmbActiveState.SelectedIndex <= 0
+                ? "" : cmbActiveState.SelectedItem.ToString();
+            IEnumerable<Staff> query = _activeStaff;
+            if (!string.IsNullOrEmpty(state))
+            {
+                query = state == "空"
+                    ? query.Where(x => string.IsNullOrWhiteSpace(x.State))
+                    : query.Where(x => string.Equals(x.State, state, StringComparison.OrdinalIgnoreCase));
+            }
+            if (!string.IsNullOrEmpty(q))
+            {
+                query = query.Where(x =>
+                    (x.EmpId ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    (x.Name ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    (x.CardNo ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    (x.Department ?? "").IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
+            }
+            _activeView = query.ToList();
+            if (_activeSource != null) _activeSource.DataSource = _activeView;
+            if (dgvActiveStaff != null) dgvActiveStaff.Refresh();
+            UpdateActiveCount();
+        }
+
+        private void UpdateActiveCount()
+        {
+            if (lblActiveCount == null) return;
+            var selected = _activeView == null ? 0 : _activeView.Count(x => x.Selected);
+            lblActiveCount.Text = "显示 " + (_activeView == null ? 0 : _activeView.Count) +
+                " / 共 " + (_activeStaff == null ? 0 : _activeStaff.Count) + " 人 · 已勾选 " + selected + " 人";
+        }
+
+        private void SelectActive(bool selected)
+        {
+            if (_activeView == null) return;
+            foreach (var s in _activeView) s.Selected = selected;
+            if (dgvActiveStaff != null) dgvActiveStaff.Refresh();
+            UpdateActiveCount();
+        }
+
+        private void BtnActiveToUpload_Click(object sender, EventArgs e)
+        {
+            var selected = _activeStaff == null ? new List<Staff>() : _activeStaff.Where(x => x.Selected).ToList();
+            if (selected.Count == 0)
+            {
+                MessageBox.Show("请先在在职人员清单勾选要上传的人员。", "提示");
+                return;
+            }
+            OpenUploadDialog(null, selected);
+        }
+
         private void LoadStaff(Func<List<Staff>> loader)
         {
             if (_loadingStaff) return;
@@ -2582,6 +2991,8 @@ namespace ZKAttendanceCleaner
                 try
                 {
                     var list = loader();
+                    try { LocalStore.UpsertStaff(list, "数据源离职名单"); }
+                    catch (Exception ex) { Logger.Warn("缓存离职名单失败：" + ex.Message); }
                     SafeInvoke(() =>
                     {
                         _staff = list;
@@ -2710,6 +3121,7 @@ namespace ZKAttendanceCleaner
 
                 try
                 {
+                    var batchId = DateTime.Now.ToString("yyyyMMddHHmmss");
                     summary = CleanupEngine.DeletePlanned(devices, plan, item =>
                         SafeInvoke(() =>
                         {
@@ -2728,6 +3140,13 @@ namespace ZKAttendanceCleaner
                             }
                             done++;
                             if (item.Result == CleanResult.Deleted) deleted++;
+                            var p = item.Plan;
+                            LocalStore.LogDelete(batchId,
+                                p == null ? item.Device : p.Device,
+                                p == null ? "" : p.Ip,
+                                p == null ? item.EmpId : p.Enroll,
+                                p == null ? item.Name : p.StaffName,
+                                item.ResultType, item.Message);
                             RefreshResultView();
                             if (progressRun != null)
                             {
@@ -2966,6 +3385,7 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
 
 
 

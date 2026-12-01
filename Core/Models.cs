@@ -67,11 +67,46 @@ namespace ZKAttendanceCleaner.Core
         public int Privilege { get; set; }
         public bool Enabled { get; set; } = true;
 
+        // 只用于界面展示/上传清单，不写入 XML
+        [XmlIgnore] public bool Selected { get; set; } = true;
+        [XmlIgnore] public bool OnDevice { get; set; }
+        [XmlIgnore] public int LocalFingerprintCount { get; set; }
+        [XmlIgnore] public string Department { get; set; } = "";
+
         public override string ToString()
         {
             return EmpId + " / " + Name;
         }
     }
+
+    /// <summary>从设备读取或写入设备的指纹模板。TmpData 为 SDK 返回的模板字符串。</summary>
+    public class FingerprintTemplate
+    {
+        public string DeviceKey { get; set; } = "";
+        public string DeviceName { get; set; } = "";
+        public string Ip { get; set; } = "";
+        public string EnrollNumber { get; set; } = "";
+        public int FingerIndex { get; set; }
+        public int Flag { get; set; }
+        public string TmpData { get; set; } = "";
+        public int TmpLength { get; set; }
+        public DateTime CapturedAt { get; set; } = DateTime.Now;
+    }
+
+    /// <summary>删除日志：哪台设备删除了谁、成功还是失败。</summary>
+    public class DeleteLogRow
+    {
+        public long Id { get; set; }
+        public string BatchId { get; set; } = "";
+        public string Device { get; set; } = "";
+        public string Ip { get; set; } = "";
+        public string Enroll { get; set; } = "";
+        public string StaffName { get; set; } = "";
+        public string Status { get; set; } = "";
+        public string Message { get; set; } = "";
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+    }
+
 
     public class ZkAttLog
     {

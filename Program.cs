@@ -11,6 +11,8 @@ namespace ZKAttendanceCleaner
         private static int Main(string[] args)
         {
             Logger.Purge(30);
+            SQLiteBootstrap.Ensure();
+            LocalStore.Init();
 
             bool silent = false;
             foreach (var a in args)
