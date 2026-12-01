@@ -81,7 +81,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.3";
+            Text = "中控考勤门禁批量管理平台 v2.4.4";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -1984,7 +1984,7 @@ namespace ZKAttendanceCleaner
                 {
                     _busy = false;
                     RefreshHeaderStatus();
-                    using (var f = new ScanPreviewForm(items, summary))
+                    using (var f = new ScanPreviewForm(items, summary, devices))
                         f.ShowDialog(this);
                     dgvDevices.Refresh();
                 });

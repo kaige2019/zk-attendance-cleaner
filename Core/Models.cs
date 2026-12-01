@@ -148,6 +148,10 @@ namespace ZKAttendanceCleaner.Core
         public string Enroll { get; set; } = "";
         public string Status { get; set; } = "";
         public bool WillDelete { get; set; }
+        /// <summary>设备唯一键 ip:port，用于按预检清单直接回连删除。</summary>
+        public string DeviceKey { get; set; } = "";
+        /// <summary>预检清单中是否勾选要删除。</summary>
+        public bool Selected { get; set; }
     }
 
     public enum CleanResult

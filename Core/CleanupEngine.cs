@@ -123,6 +123,7 @@ namespace ZKAttendanceCleaner.Core
                         {
                             var baseItem = new CleanPlanItem();
                             baseItem.Device = device.Display;
+                            baseItem.DeviceKey = device.Key;
                             baseItem.Ip = device.Ip;
                             baseItem.EmpId = st.EmpId;
                             baseItem.StaffName = st.Name;
@@ -150,6 +151,7 @@ namespace ZKAttendanceCleaner.Core
                             {
                                 var item = new CleanPlanItem();
                                 item.Device = device.Display;
+                                item.DeviceKey = device.Key;
                                 item.Ip = device.Ip;
                                 item.EmpId = st.EmpId;
                                 item.StaffName = st.Name;
@@ -194,6 +196,127 @@ namespace ZKAttendanceCleaner.Core
 
             return string.Format("预检完成：待删除 {0} 条，设备内无此姓名 {1} 条，姓名为空跳过 {2} 条，设备失败 {3} 台",
                 willDelete, notFound, bad, devFail);
+        }
+
+        /// <summary>
+        /// 按预检清单直接删除：只删除清单里勾选的登记号，连接设备后直接调用
+        /// SSR_DeleteEnrollData，不再重新读取设备人员、不再二次比对姓名。
+        /// </summary>
+        public static string DeletePlanned(IList<Device> devices, IList<CleanPlanItem> plan,
+            Action<CleanLogItem> onItem, Action<string> onLog)
+        {
+            int deleted = 0, failed = 0, devFail = 0;
+
+            var groups = new Dictionary<string, List<CleanPlanItem>>();
+            foreach (var it in plan)
+            {
+                if (it == null || !it.WillDelete || string.IsNullOrEmpty(it.Enroll)) continue;
+                var key = string.IsNullOrEmpty(it.DeviceKey) ? it.Ip : it.DeviceKey;
+                List<CleanPlanItem> list;
+                if (!groups.TryGetValue(key, out list))
+                {
+                    list = new List<CleanPlanItem>();
+                    groups[key] = list;
+                }
+                list.Add(it);
+            }
+
+            foreach (var kv in groups)
+            {
+                var key = kv.Key;
+                Device device = null;
+                foreach (var d in devices)
+                {
+                    if (d.Key == key || d.Ip == key) { device = d; break; }
+                }
+                if (device == null)
+                {
+                    foreach (var it in kv.Value)
+                    {
+                        it.Status = "删除失败：找不到对应设备 " + key;
+                        it.Selected = false;
+                        failed++;
+                        var log = LogOf(it, CleanResult.ConnectFailed, it.Status);
+                        if (onItem != null) onItem(log);
+                        if (onLog != null) onLog(it.Device + "：" + it.Status);
+                    }
+                    devFail++;
+                    continue;
+                }
+
+                var logs = ZkDevice.RunSta(() =>
+                {
+                    var results = new List<CleanLogItem>();
+                    ZkDevice conn = null;
+                    try
+                    {
+                        conn = new ZkDevice();
+                        if (!conn.Connect(device.Ip, device.Port, device.CommPassword))
+                        {
+                            foreach (var it in kv.Value)
+                            {
+                                var fail = LogOf(it, CleanResult.ConnectFailed,
+                                    "设备连接失败，错误码=" + conn.LastErrorCode);
+                                results.Add(fail);
+                            }
+                            return results;
+                        }
+
+                        foreach (var it in kv.Value)
+                        {
+                            string message;
+                            bool ok = conn.DeleteUser(it.Enroll, 12, out message);
+                            results.Add(LogOf(it, ok ? CleanResult.Deleted : CleanResult.DeleteFailed,
+                                ok ? "已按预检清单直接删除" : message));
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        foreach (var it in kv.Value)
+                            results.Add(LogOf(it, CleanResult.DeleteFailed, "异常：" + ex.Message));
+                    }
+                    finally
+                    {
+                        if (conn != null) conn.Dispose();
+                    }
+                    return results;
+                });
+
+                for (int i = 0; i < logs.Count; i++)
+                {
+                    var log = logs[i];
+                    CleanPlanItem it = i < kv.Value.Count ? kv.Value[i] : null;
+
+                    if (log.Result == CleanResult.Deleted)
+                    {
+                        if (it != null) it.Status = "已删除（直接按预检清单）";
+                        deleted++;
+                    }
+                    else
+                    {
+                        if (it != null) it.Status = "删除失败：" + log.Message;
+                        if (log.Result == CleanResult.ConnectFailed) devFail++; else failed++;
+                    }
+                    if (it != null) it.Selected = false;
+                    if (onItem != null) onItem(log);
+                    if (onLog != null) onLog(log.ToLine());
+                }
+            }
+
+            return string.Format("直接删除完成：已删除 {0} 条，失败 {1} 条，设备连接失败 {2} 台次",
+                deleted, failed, devFail);
+        }
+
+        private static CleanLogItem LogOf(CleanPlanItem item, CleanResult result, string message)
+        {
+            return new CleanLogItem
+            {
+                Device = item.Device,
+                EmpId = item.EmpId,
+                Name = item.StaffName,
+                Result = result,
+                Message = message
+            };
         }
 
         /// <summary>
