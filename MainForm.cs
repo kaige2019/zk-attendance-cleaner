@@ -630,6 +630,8 @@ namespace ZKAttendanceCleaner
                 AllowUserToAddRows = false,
                 ReadOnly = true,
                 RowHeadersVisible = false,
+                SelectionMode = DataGridViewSelectionMode.FullRowSelect,
+                MultiSelect = true,
                 BackgroundColor = Color.White
             };
             AddTextColumn(dgvStaff, "EmpId", "工号", 120);
