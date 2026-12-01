@@ -80,7 +80,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.3.7";
+            Text = "中控考勤门禁批量管理平台 v2.3.8";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -91,6 +91,13 @@ namespace ZKAttendanceCleaner
             LoadSettingsToUi();
             BindLog();
             RefreshDeviceGrid();
+
+            // 启动后自动连接：先测数据库，再连接全部启用设备（不阻塞界面）
+            Shown += (s, e) =>
+            {
+                TestDatabaseConnection(true);
+                AutoConnectDevicesOnStartup();
+            };
 
             // 调试用：ZK_START_TAB=1..6 时启动直接定位到对应页
             var startTab = Environment.GetEnvironmentVariable("ZK_START_TAB");
@@ -1636,6 +1643,84 @@ namespace ZKAttendanceCleaner
             });
         }
 
+        /// <summary>程序启动后自动连接全部启用设备（只连接并读设备信息，不做人员统计，避免拖慢启动）。</summary>
+        private void AutoConnectDevicesOnStartup()
+        {
+            if (_busy) return;
+            var list = _devices.Where(d => d.Enabled).ToList();
+            if (list.Count == 0) return;
+
+            _busy = true;
+            btnScan.Enabled = false;
+            progressBar1.Maximum = list.Count;
+            progressBar1.Value = 0;
+            lblScanState.Text = "启动自动连接 0/" + list.Count;
+            int done = 0;
+
+            Task.Run(() =>
+            {
+                foreach (var dev in list)
+                {
+                    SafeInvoke(() => { dev.State = "连接中…"; RefreshHeaderStatus(); });
+                    if (!RunStaBounded(20, () =>
+                    {
+                        ZkDevice zk = null;
+                        try
+                        {
+                            zk = new ZkDevice();
+                            if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                            {
+                                var err = "连接失败，错误码=" + zk.LastErrorCode;
+                                SafeInvoke(() => { dev.State = err; RefreshHeaderStatus(); });
+                                return 0;
+                            }
+                            DeviceInfo info = null;
+                            try { info = zk.ReadInfo(); } catch { }
+                            SafeInvoke(() =>
+                            {
+                                if (info != null)
+                                {
+                                    dev.Serial = info.Serial;
+                                    dev.Model = info.ProductCode;
+                                    dev.Firmware = info.Firmware;
+                                }
+                                dev.State = "已连接";
+                                RefreshHeaderStatus();
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            SafeInvoke(() => { dev.State = "异常：" + ex.Message; RefreshHeaderStatus(); });
+                        }
+                        finally
+                        {
+                            if (zk != null) zk.Dispose();
+                        }
+                        return 0;
+                    }))
+                    {
+                        SafeInvoke(() => { dev.State = "连接超时（20s）"; RefreshHeaderStatus(); });
+                    }
+                    done++;
+                    int d = done;
+                    SafeInvoke(() =>
+                    {
+                        progressBar1.Value = Math.Min(d, progressBar1.Maximum);
+                        lblScanState.Text = "启动自动连接 " + d + "/" + list.Count;
+                    });
+                }
+                SafeInvoke(() =>
+                {
+                    _busy = false;
+                    btnScan.Enabled = true;
+                    int online = _devices.Count(x => x.State == "已连接");
+                    lblScanState.Text = "启动自动连接完成：" + list.Count + " 台（在线 " + online + "）";
+                    RefreshHeaderStatus();
+                    dgvDevices.Refresh();
+                });
+            });
+        }
+
         private void BtnStatsSelected_Click(object sender, EventArgs e)
         {
             if (_busy) return;
@@ -1828,9 +1913,22 @@ namespace ZKAttendanceCleaner
 
         private void BtnTestDb_Click(object sender, EventArgs e)
         {
-            SaveSettingsFromUi();
+            TestDatabaseConnection(false);
+        }
+
+        /// <summary>测试 SQL Server 连接；启动时自动调用一次，结果显示在“连接成功/失败”。</summary>
+        private void TestDatabaseConnection(bool fromAuto)
+        {
+            if (!fromAuto) SaveSettingsFromUi();
+            if (string.IsNullOrWhiteSpace(_settings.DbServer) || string.IsNullOrWhiteSpace(_settings.DbName))
+            {
+                if (fromAuto) { lblDbState.Text = "未配置数据库"; lblDbState.ForeColor = Skin.Muted; }
+                else MessageBox.Show("请先填写服务器和数据库名");
+                return;
+            }
             btnTestDb.Enabled = false;
-            lblDbState.Text = "连接中…";
+            lblDbState.Text = fromAuto ? "自动连接中…" : "连接中…";
+            lblDbState.ForeColor = Skin.Muted;
             Task.Run(() =>
             {
                 try
@@ -1838,12 +1936,12 @@ namespace ZKAttendanceCleaner
                     using (var conn = new System.Data.SqlClient.SqlConnection(StaffSource.BuildConnectionString(_settings)))
                     {
                         conn.Open();
-                        SafeInvoke(() => { lblDbState.Text = "连接成功"; lblDbState.ForeColor = Color.ForestGreen; });
+                        SafeInvoke(() => { lblDbState.Text = fromAuto ? "自动连接成功" : "连接成功"; lblDbState.ForeColor = Color.ForestGreen; });
                     }
                 }
                 catch (Exception ex)
                 {
-                    SafeInvoke(() => { lblDbState.Text = "失败：" + ex.Message; lblDbState.ForeColor = Color.Firebrick; });
+                    SafeInvoke(() => { lblDbState.Text = (fromAuto ? "自动连接失败：" : "失败：") + ex.Message; lblDbState.ForeColor = Color.Firebrick; });
                 }
                 finally
                 {
@@ -2109,6 +2207,7 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
 
 
 
