@@ -6,11 +6,11 @@
     <TargetFramework>net48</TargetFramework>
     <PlatformTarget>x86</PlatformTarget>
     <LangVersion>7.3</LangVersion>
-    <AssemblyVersion>2.4.0.0</AssemblyVersion>
-    <FileVersion>2.4.0.0</FileVersion>
+    <AssemblyVersion>2.4.1.0</AssemblyVersion>
+    <FileVersion>2.4.1.0</FileVersion>
     <ProductName>中控考勤门禁批量管理工具</ProductName>
     <Company>OIT</Company>
-    <ApplicationIcon />
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Deterministic>false</Deterministic>
   </PropertyGroup>
   <ItemGroup>
@@ -24,6 +24,7 @@
     <Reference Include="Interop.zkemkeeper">
       <HintPath>lib\Interop.zkemkeeper.dll</HintPath>
     </Reference>
+    <EmbeddedResource Include="Assets\logo.png" />
   </ItemGroup>
 </Project>
 

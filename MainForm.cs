@@ -76,12 +76,14 @@ namespace ZKAttendanceCleaner
         private ReleaseInfo _latest;
         private bool _checkingUpdate;
         private TabControl tabMain;
+        private Image _brandLogo;
 
         public MainForm()
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.0";
+            Text = "中控考勤门禁批量管理平台 v2.4.1";
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -109,6 +111,19 @@ namespace ZKAttendanceCleaner
 
         // ================= UI 构建 =================
 
+        private static Image LoadBrandLogo()
+        {
+            try
+            {
+                using (var stream = typeof(MainForm).Assembly.GetManifestResourceStream("ZKAttendanceCleaner.Assets.logo.png"))
+                {
+                    if (stream != null) return Image.FromStream(stream);
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private void BuildUi()
         {
             // 顶部品牌栏
@@ -124,7 +139,7 @@ namespace ZKAttendanceCleaner
                 Font = Skin.FontUi(19f, FontStyle.Bold),
                 ForeColor = Skin.Text,
                 AutoSize = true,
-                Location = new Point(24, 13)
+                Location = new Point(86, 13)
             };
             var subtitle = new Label
             {
@@ -132,7 +147,16 @@ namespace ZKAttendanceCleaner
                 Font = Skin.FontUi(9f),
                 ForeColor = Skin.Muted,
                 AutoSize = true,
-                Location = new Point(27, 45)
+                Location = new Point(89, 45)
+            };
+            _brandLogo = LoadBrandLogo();
+            var logo = new PictureBox
+            {
+                Image = _brandLogo,
+                SizeMode = PictureBoxSizeMode.Zoom,
+                Location = new Point(24, 11),
+                Size = new Size(52, 52),
+                BackColor = Color.Transparent
             };
             lblHeaderVersion = new Label
             {
@@ -166,6 +190,7 @@ namespace ZKAttendanceCleaner
             rightFlow.Controls.Add(lblHeaderStatus);
             rightPanel.Controls.Add(rightFlow);
 
+            header.Controls.Add(logo);
             header.Controls.Add(title);
             header.Controls.Add(subtitle);
             header.Controls.Add(rightPanel);
