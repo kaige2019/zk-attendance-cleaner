@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -54,6 +54,8 @@ namespace ZKAttendanceCleaner
         private ComboBox cmbResultType;
         private ProgressBar progressRun;
         private Label lblRunProgress;
+        private Label lblRunHint;
+        private List<CleanPlanItem> _pendingPlan;
 
         // 日志页
         private RichTextBox rtbLog;
@@ -81,7 +83,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.4";
+            Text = "中控考勤门禁批量管理平台 v2.4.5";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -765,18 +767,18 @@ namespace ZKAttendanceCleaner
             var btnRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 10, 0, 4) };
             btnPreviewClean = MakePrimaryButton("预检待删人员", 128, BtnPreviewClean_Click);
             btnPreviewClean.Height = 34;
-            btnRunNow = MakeButton("立即执行清理", 120, 34, BtnRunNow_Click);
+            btnRunNow = MakeButton("立即执行清理", 150, 34, BtnRunNow_Click);
             btnExportCsv = MakeButton("导出结果 CSV", 130, 34, BtnExportCsv_Click);
             btnRegisterTask = MakeButton("同步全部设备时间", 152, 34, BtnSyncAllTime_Click);
             btnRow.Controls.AddRange(new Control[] { btnPreviewClean, btnRunNow, btnExportCsv, btnRegisterTask });
-            var hint = new Label
+            lblRunHint = new Label
             {
-                Text = "先预检核对谁会命中离职名单，预检只读取不删除；确认无误再执行清理。",
+                Text = "先预检勾选要删除的人员并确认，再点「立即执行清理」直接删除，不再重复检查。",
                 AutoSize = true,
                 ForeColor = Skin.Muted,
                 Margin = new Padding(12, 12, 3, 3)
             };
-            btnRow.Controls.Add(hint);
+            btnRow.Controls.Add(lblRunHint);
 
             var resultCard = new Card("执行结果") { Dock = DockStyle.Fill, Padding = new Padding(14, 44, 14, 10) };
             dgvResult = new DataGridView
@@ -1984,8 +1986,20 @@ namespace ZKAttendanceCleaner
                 {
                     _busy = false;
                     RefreshHeaderStatus();
-                    using (var f = new ScanPreviewForm(items, summary, devices))
-                        f.ShowDialog(this);
+                    using (var f = new ScanPreviewForm(items, summary))
+                    {
+                        if (f.ShowDialog(this) == DialogResult.OK)
+                        {
+                            _pendingPlan = f.ConfirmedItems;
+                            if (_pendingPlan != null && _pendingPlan.Count > 0)
+                            {
+                                btnRunNow.Text = "立即执行清理 (" + _pendingPlan.Count + ")";
+                                if (lblRunHint != null)
+                                    lblRunHint.Text = "已确认 " + _pendingPlan.Count + " 人，点「立即执行清理」直接删除这份清单，不再重复检查。";
+                                ShowHeaderStatus("已确认待删清单 " + _pendingPlan.Count + " 人，等待执行");
+                            }
+                        }
+                    }
                     dgvDevices.Refresh();
                 });
             });
@@ -2307,7 +2321,81 @@ namespace ZKAttendanceCleaner
 
         private void BtnRunNow_Click(object sender, EventArgs e)
         {
-            ExecuteCleanup(false);
+            if (_pendingPlan != null && _pendingPlan.Count > 0)
+                ExecuteConfirmedPlan();
+            else
+                ExecuteCleanup(false);
+        }
+
+        /// <summary>执行用户在预检清单里确认的行：直接按登记号删除，不再重新检查设备人员。</summary>
+        private void ExecuteConfirmedPlan()
+        {
+            if (_busy) return;
+            var plan = _pendingPlan == null ? new List<CleanPlanItem>() : _pendingPlan.ToList();
+            if (plan.Count == 0)
+            {
+                _pendingPlan = null;
+                btnRunNow.Text = "立即执行清理";
+                ExecuteCleanup(false);
+                return;
+            }
+
+            var devices = CleanupEngine.EnabledDevices(_devices);
+            if (devices.Count == 0) { MessageBox.Show("没有启用的设备，请先在设备页添加/勾选"); return; }
+
+            _busy = true;
+            SetRunButtons(false);
+            _results.Clear();
+            _viewResults.Clear();
+            int total = plan.Count;
+            int done = 0;
+            int deleted = 0;
+            if (progressRun != null)
+            {
+                progressRun.Maximum = total;
+                progressRun.Value = 0;
+                lblRunProgress.Text = "0 / " + total + "，已删除 0";
+            }
+            if (lblRunHint != null) lblRunHint.Text = "正在按已确认清单删除 " + total + " 条，不再重复检查…";
+
+            Task.Run(() =>
+            {
+                string summary;
+                try
+                {
+                    summary = CleanupEngine.DeletePlanned(devices, plan, item =>
+                        SafeInvoke(() =>
+                        {
+                            _results.Add(item);
+                            if (PassesResultFilter(item)) _viewResults.Add(item);
+                            done++;
+                            if (item.Result == CleanResult.Deleted) deleted++;
+                            if (progressRun != null)
+                            {
+                                progressRun.Value = Math.Min(done, progressRun.Maximum);
+                                lblRunProgress.Text = Math.Min(done, total) + " / " + total + "，已删除 " + deleted;
+                            }
+                        }), null);
+                }
+                catch (Exception ex)
+                {
+                    summary = "按清单删除异常：" + ex.Message;
+                    Logger.Error(summary);
+                }
+
+                SafeInvoke(() =>
+                {
+                    _pendingPlan = null;
+                    btnRunNow.Text = "立即执行清理";
+                    if (lblRunHint != null)
+                        lblRunHint.Text = "先预检勾选要删除的人员并确认，再点「立即执行清理」直接删除，不再重复检查。";
+                    var csv = _results.Count > 0 ? CleanupEngine.ExportCsv(_results) : "";
+                    MessageBox.Show(summary + (csv.Length > 0 ? "\n\n明细已导出：\n" + csv : ""), "执行完成");
+                    SetRunButtons(true);
+                    _busy = false;
+                    dgvDevices.Refresh();
+                });
+            });
         }
 
         private void ExecuteCleanup(bool automatic)

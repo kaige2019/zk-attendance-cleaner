@@ -4,29 +4,27 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 using ZKAttendanceCleaner.Core;
 using ZKAttendanceCleaner.Ui;
 
 namespace ZKAttendanceCleaner
 {
-    /// <summary>预检结果窗口：勾选清单后直接按登记号删除，不再重新读取设备人员。</summary>
+    /// <summary>预检结果窗口：勾选要删除的人员，确认后返回主界面执行，本窗口不删除。</summary>
     public class ScanPreviewForm : Form
     {
         private readonly List<CleanPlanItem> _items;
-        private readonly IList<Device> _devices;
         private readonly DataGridView _grid;
-        private Button _btnDelete;
+        private Button _btnConfirm;
         private Button _btnSelectAll;
-        private Label _lblResult;
         private Label _lblCount;
-        private bool _deleting;
 
-        public ScanPreviewForm(List<CleanPlanItem> items, string summary, IList<Device> devices)
+        /// <summary>用户在清单里确认要删除的行；点「取消」或关闭窗口时为空。</summary>
+        public List<CleanPlanItem> ConfirmedItems { get; private set; }
+
+        public ScanPreviewForm(List<CleanPlanItem> items, string summary)
         {
             _items = items ?? new List<CleanPlanItem>();
-            _devices = devices ?? new List<Device>();
             Text = "待删除人员清单 - 共 " + _items.Count + " 条";
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1020, 600);
@@ -101,16 +99,16 @@ namespace ZKAttendanceCleaner
             var buttonBar = new FlowLayoutPanel
             {
                 Dock = DockStyle.Right,
-                Width = 500,
+                Width = 470,
                 FlowDirection = FlowDirection.RightToLeft,
                 WrapContents = false,
                 Padding = new Padding(0, 12, 0, 0)
             };
-            var btnClose = new FlatButton("关闭", false) { Width = 76, Height = 34, Margin = new Padding(8, 0, 0, 0) };
-            btnClose.Click += (s, e) => Close();
-            _btnDelete = new FlatButton("删除选中 (0)", true) { Width = 138, Height = 34, Margin = new Padding(8, 0, 0, 0) };
-            _btnDelete.Enabled = false;
-            _btnDelete.Click += (s, e) => DeleteSelected();
+            var btnClose = new FlatButton("取消", false) { Width = 76, Height = 34, Margin = new Padding(8, 0, 0, 0) };
+            btnClose.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            _btnConfirm = new FlatButton("确认选择 (0)", true) { Width = 132, Height = 34, Margin = new Padding(8, 0, 0, 0) };
+            _btnConfirm.Enabled = false;
+            _btnConfirm.Click += (s, e) => ConfirmSelection();
             _btnSelectAll = new FlatButton("全选待删除", false) { Width = 108, Height = 34, Margin = new Padding(8, 0, 0, 0) };
             _btnSelectAll.Click += (s, e) => ToggleSelectAll();
             var btnExport = new FlatButton("导出 CSV", false) { Width = 96, Height = 34, Margin = new Padding(8, 0, 0, 0) };
@@ -118,32 +116,23 @@ namespace ZKAttendanceCleaner
             buttonBar.Controls.Add(btnClose);
             buttonBar.Controls.Add(btnExport);
             buttonBar.Controls.Add(_btnSelectAll);
-            buttonBar.Controls.Add(_btnDelete);
+            buttonBar.Controls.Add(_btnConfirm);
 
             var left = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 2, 8, 0), BackColor = Skin.Surface };
             var tip = new Label
             {
                 Dock = DockStyle.Top,
-                Height = 36,
-                Text = "勾选要删除的人员后点「删除选中」，直接按登记号删除，不再重新检查设备人员。\r\n只删除勾选清单，清单外人员不会动。",
+                Height = 38,
+                Text = "勾选要删除的人员，点「确认选择」关闭本窗口；再回主界面点「立即执行清理」。\r\n执行时按本清单直接删除，不再重新检查设备人员，清单外人员不会动。",
                 ForeColor = Skin.Muted
-            };
-            _lblResult = new Label
-            {
-                Dock = DockStyle.Fill,
-                Text = "尚未删除",
-                ForeColor = Skin.Muted,
-                TextAlign = ContentAlignment.MiddleLeft
             };
             _lblCount = new Label
             {
-                Dock = DockStyle.Bottom,
-                Height = 20,
+                Dock = DockStyle.Fill,
                 Text = "",
                 ForeColor = Skin.Accent,
                 TextAlign = ContentAlignment.MiddleLeft
             };
-            left.Controls.Add(_lblResult);
             left.Controls.Add(_lblCount);
             left.Controls.Add(tip);
 
@@ -179,9 +168,7 @@ namespace ZKAttendanceCleaner
                 }
                 if (col != "Status") return;
                 var text = Convert.ToString(e.Value) ?? "";
-                if (text.StartsWith("已删除")) e.CellStyle.ForeColor = Skin.Success;
-                else if (text.StartsWith("删除失败")) e.CellStyle.ForeColor = Skin.Danger;
-                else if (text.StartsWith("将删除")) e.CellStyle.ForeColor = Skin.Danger;
+                if (text.StartsWith("将删除")) e.CellStyle.ForeColor = Skin.Danger;
                 else if (text.StartsWith("设备内无")) e.CellStyle.ForeColor = Skin.Muted;
             };
 
@@ -208,7 +195,7 @@ namespace ZKAttendanceCleaner
                 if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
                 if (_grid.Columns[e.ColumnIndex].Name == "Sel") return;
                 var item = _grid.Rows[e.RowIndex].DataBoundItem as CleanPlanItem;
-                if (item == null || !item.WillDelete || _deleting) return;
+                if (item == null || !item.WillDelete) return;
                 item.Selected = !item.Selected;
                 _grid.Rows[e.RowIndex].Cells["Sel"].Value = item.Selected;
                 UpdateButtons();
@@ -237,31 +224,13 @@ namespace ZKAttendanceCleaner
             return n;
         }
 
-        private void RefreshChecks()
-        {
-            foreach (DataGridViewRow row in _grid.Rows)
-            {
-                var item = row.DataBoundItem as CleanPlanItem;
-                if (item == null) continue;
-                row.Cells["Sel"].Value = item.Selected;
-            }
-        }
-
-        private void ReloadRows()
-        {
-            var bs = _grid.DataSource as BindingSource;
-            if (bs != null) bs.ResetBindings(false);
-            else _grid.Refresh();
-            RefreshChecks();
-        }
-
         private void UpdateButtons()
         {
             int n = SelectedCount();
-            if (_btnDelete != null)
+            if (_btnConfirm != null)
             {
-                _btnDelete.Text = "删除选中 (" + n + ")";
-                _btnDelete.Enabled = n > 0 && !_deleting;
+                _btnConfirm.Text = "确认选择 (" + n + ")";
+                _btnConfirm.Enabled = n > 0;
             }
             int willDelete = _items.Count(i => i.WillDelete);
             if (_lblCount != null)
@@ -270,62 +239,36 @@ namespace ZKAttendanceCleaner
             {
                 bool all = willDelete > 0 && n == willDelete;
                 _btnSelectAll.Text = all ? "取消全选" : "全选待删除";
-                _btnSelectAll.Enabled = willDelete > 0 && !_deleting;
+                _btnSelectAll.Enabled = willDelete > 0;
             }
         }
 
         private void ToggleSelectAll()
         {
-            if (_deleting) return;
             bool all = SelectedCount() == _items.Count(i => i.WillDelete);
             foreach (var it in _items)
                 if (it.WillDelete) it.Selected = !all;
-            RefreshChecks();
+            foreach (DataGridViewRow row in _grid.Rows)
+            {
+                var item = row.DataBoundItem as CleanPlanItem;
+                if (item != null) row.Cells["Sel"].Value = item.Selected;
+            }
             UpdateButtons();
         }
 
-        private void DeleteSelected()
+        private void ConfirmSelection()
         {
-            if (_deleting) return;
             var selected = new List<CleanPlanItem>();
             foreach (var it in _items)
                 if (it.WillDelete && it.Selected && !string.IsNullOrEmpty(it.Enroll)) selected.Add(it);
             if (selected.Count == 0)
             {
-                MessageBox.Show(this, "请先在清单里勾选要删除的人员。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "请先勾选要删除的人员。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-
-            _deleting = true;
-            UpdateButtons();
-            _lblResult.ForeColor = Skin.Muted;
-            _lblResult.Text = "正在按清单删除，共 " + selected.Count + " 条…";
-            foreach (var it in selected) it.Status = "删除中…";
-            ReloadRows();
-
-            Task.Run(() =>
-            {
-                string summary;
-                try
-                {
-                    summary = CleanupEngine.DeletePlanned(_devices, selected,
-                        log => Logger.Info("[直接删除] " + log.ToLine()), null);
-                }
-                catch (Exception ex)
-                {
-                    summary = "直接删除异常：" + ex.Message;
-                    Logger.Error(summary);
-                }
-
-                BeginInvoke(new Action(() =>
-                {
-                    _deleting = false;
-                    ReloadRows();
-                    UpdateButtons();
-                    _lblResult.ForeColor = summary.Contains("失败") ? Skin.Danger : Skin.Success;
-                    _lblResult.Text = summary;
-                }));
-            });
+            ConfirmedItems = selected;
+            DialogResult = DialogResult.OK;
+            Close();
         }
 
         private void ExportCsv()
@@ -349,17 +292,6 @@ namespace ZKAttendanceCleaner
         {
             v = v ?? "";
             return "\"" + v.Replace("\"", "\"\"") + "\"";
-        }
-
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            if (_deleting)
-            {
-                e.Cancel = true;
-                _lblResult.Text = "正在删除，请等完成后再关闭。";
-                return;
-            }
-            base.OnFormClosing(e);
         }
     }
 }
