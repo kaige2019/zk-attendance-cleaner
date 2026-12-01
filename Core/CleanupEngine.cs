@@ -7,8 +7,8 @@ namespace ZKAttendanceCleaner.Core
 {
     /// <summary>
     /// 执行“删除离职人员”核心流程。
-    /// v2.3.5 起删除只认“设备内姓名 + 卡号”双条件同时一致：
-    /// 卡号对应设备登记号，姓名必须与离职名单一致，任一不符都跳过，避免按工号/卡号误删同名或换卡的人。
+    /// v2.3.6 起只按“姓名”匹配：设备内姓名与离职名单姓名一致就删除，不再校验卡号；
+    /// 姓名去掉空格、控制字符后比对，同名多条会全部删除，姓名为空的占位用户永不删除。
     /// </summary>
     public static class CleanupEngine
     {
@@ -121,45 +121,27 @@ namespace ZKAttendanceCleaner.Core
 
                         foreach (var st in staff)
                         {
-                            string card = StaffCard(st);
-                            string cardNote = string.IsNullOrEmpty(st.CardNo) ? "（卡号为空，改用工号比对）" : "";
-
                             var baseItem = new CleanPlanItem();
                             baseItem.Device = device.Display;
                             baseItem.Ip = device.Ip;
                             baseItem.EmpId = st.EmpId;
                             baseItem.StaffName = st.Name;
-                            baseItem.CardNo = card;
-                            baseItem.Enroll = card;
+                            baseItem.CardNo = st.CardNo ?? "";
 
-                            if (string.IsNullOrEmpty(card))
+                            if (NormalizeName(st.Name).Length == 0)
                             {
-                                baseItem.Status = "卡号/工号为空，跳过";
-                                list.Add(baseItem);
-                                continue;
-                            }
-
-                            var cardUsers = new List<ZkUser>();
-                            foreach (var u in users)
-                                if (SameCard(u.EnrollNumber, card)) cardUsers.Add(u);
-
-                            if (cardUsers.Count == 0)
-                            {
-                                baseItem.Status = "设备内无此卡号" + cardNote;
+                                baseItem.Status = "姓名为空，跳过";
                                 list.Add(baseItem);
                                 continue;
                             }
 
                             var matched = new List<ZkUser>();
-                            foreach (var u in cardUsers)
+                            foreach (var u in users)
                                 if (SameName(u.Name, st.Name)) matched.Add(u);
 
                             if (matched.Count == 0)
                             {
-                                var names = new List<string>();
-                                foreach (var u in cardUsers) names.Add(u.Name);
-                                baseItem.DeviceUserName = string.Join(" / ", names.ToArray());
-                                baseItem.Status = "卡号一致但姓名不同，跳过（防误删）" + cardNote;
+                                baseItem.Status = "设备内无此姓名";
                                 list.Add(baseItem);
                                 continue;
                             }
@@ -171,11 +153,11 @@ namespace ZKAttendanceCleaner.Core
                                 item.Ip = device.Ip;
                                 item.EmpId = st.EmpId;
                                 item.StaffName = st.Name;
-                                item.CardNo = card;
+                                item.CardNo = st.CardNo ?? "";
                                 item.Enroll = u.EnrollNumber;
                                 item.DeviceUserName = u.Name;
                                 item.WillDelete = true;
-                                item.Status = matched.Count > 1 ? "将删除（姓名+卡号一致，同名多条）" : "将删除（姓名+卡号一致）" + cardNote;
+                                item.Status = matched.Count > 1 ? "将删除（仅按姓名匹配，同名 " + matched.Count + " 条）" : "将删除（仅按姓名匹配）";
                                 list.Add(item);
                             }
                         }
@@ -210,7 +192,7 @@ namespace ZKAttendanceCleaner.Core
                 }
             }
 
-            return string.Format("预检完成：待删除 {0} 条，设备内无此卡号 {1} 条，姓名/卡号不符跳过 {2} 条，设备失败 {3} 台",
+            return string.Format("预检完成：待删除 {0} 条，设备内无此姓名 {1} 条，姓名为空跳过 {2} 条，设备失败 {3} 台",
                 willDelete, notFound, bad, devFail);
         }
 
@@ -257,50 +239,30 @@ namespace ZKAttendanceCleaner.Core
 
                         foreach (var st in staff)
                         {
-                            string card = StaffCard(st);
-                            string cardNote = string.IsNullOrEmpty(st.CardNo) ? "（卡号为空，改用工号比对）" : "";
-
                             var item = new CleanLogItem();
                             item.Device = device.Display;
                             item.EmpId = st.EmpId;
                             item.Name = st.Name;
 
-                            if (string.IsNullOrEmpty(card))
+                            if (NormalizeName(st.Name).Length == 0)
                             {
                                 item.Result = CleanResult.Skipped;
-                                item.Message = "卡号/工号为空，跳过";
+                                item.Message = "姓名为空，跳过";
                                 summary.Skipped++;
-                                if (onItem != null) onItem(item);
-                                Logger.Info(item.ToLine());
-                                continue;
-                            }
-
-                            var cardUsers = new List<ZkUser>();
-                            foreach (var u in users)
-                                if (SameCard(u.EnrollNumber, card)) cardUsers.Add(u);
-
-                            if (cardUsers.Count == 0)
-                            {
-                                item.Result = CleanResult.NotOnDevice;
-                                item.Message = "设备内无此卡号（" + card + "），未删除" + cardNote;
-                                summary.NotFound++;
                                 if (onItem != null) onItem(item);
                                 Logger.Info(item.ToLine());
                                 continue;
                             }
 
                             var matched = new List<ZkUser>();
-                            foreach (var u in cardUsers)
+                            foreach (var u in users)
                                 if (SameName(u.Name, st.Name)) matched.Add(u);
 
                             if (matched.Count == 0)
                             {
-                                var names = new List<string>();
-                                foreach (var u in cardUsers) names.Add(u.Name);
-                                item.Result = CleanResult.Skipped;
-                                item.Message = "卡号 " + card + " 在设备上对应「" + string.Join(" / ", names.ToArray())
-                                    + "」，与名单姓名「" + st.Name + "」不一致，跳过（防误删）" + cardNote;
-                                summary.Skipped++;
+                                item.Result = CleanResult.NotOnDevice;
+                                item.Message = "设备内无此姓名（" + st.Name + "），未删除";
+                                summary.NotFound++;
                                 if (onItem != null) onItem(item);
                                 Logger.Info(item.ToLine());
                                 continue;
@@ -308,24 +270,36 @@ namespace ZKAttendanceCleaner.Core
 
                             foreach (var u in matched)
                             {
-                                // 每个命中的人单独回调一条，便于 HR 核对；同一名单在同名多条时全部删除
+                                // 仅按姓名删除：同一姓名在设备上有多条时全部删除，逐条回调便于核对
                                 var one = new CleanLogItem();
                                 one.Device = device.Display;
                                 one.EmpId = st.EmpId;
                                 one.Name = st.Name;
+
+                                // 安全兜底：设备上姓名为空（通常是管理员占位）绝不参与删除
+                                if (NormalizeName(u.Name).Length == 0)
+                                {
+                                    one.Result = CleanResult.Skipped;
+                                    one.Message = "设备内该登记号姓名为空，跳过";
+                                    summary.Skipped++;
+                                    if (onItem != null) onItem(one);
+                                    Logger.Info(one.ToLine());
+                                    continue;
+                                }
+
                                 string message;
                                 bool ok = dev.DeleteUser(u.EnrollNumber, settings.BackupNumber, out message);
                                 if (ok)
                                 {
                                     one.Result = CleanResult.Deleted;
-                                    one.Message = "已删除：姓名「" + u.Name + "」+ 卡号「" + u.EnrollNumber + "」均与名单一致" + cardNote;
+                                    one.Message = "已按姓名删除：设备姓名「" + u.Name + "」+ 登记号「" + u.EnrollNumber + "」";
                                     summary.Deleted++;
                                     users.Remove(u);
                                 }
                                 else
                                 {
                                     one.Result = CleanResult.DeleteFailed;
-                                    one.Message = "姓名+卡号已匹配，但删除失败：" + message;
+                                    one.Message = "姓名已匹配，但删除失败：" + message;
                                     summary.Failed++;
                                 }
                                 if (onItem != null) onItem(one);
