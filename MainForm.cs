@@ -35,6 +35,7 @@ namespace ZKAttendanceCleaner
         // 外壳
         private NavButton[] _nav;
         private Label lblHeaderStatus, lblHeaderVersion;
+        private Label lblSideDeviceState, lblSideDbState;
         private Button btnPreviewClean;
 
         // 数据源页
@@ -80,7 +81,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.3.8";
+            Text = "中控考勤门禁批量管理平台 v2.3.9";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -171,6 +172,33 @@ namespace ZKAttendanceCleaner
 
             // 左侧导航
             var side = new Panel { Dock = DockStyle.Left, Width = 204, BackColor = Skin.Surface, Padding = new Padding(0, 12, 0, 12) };
+            var sideStatus = new Panel { Dock = DockStyle.Bottom, Height = 92, Padding = new Padding(16, 8, 12, 8), BackColor = Skin.Surface };
+            sideStatus.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(Skin.Border))
+                    e.Graphics.DrawLine(pen, 14, 0, sideStatus.Width - 14, 0);
+            };
+            lblSideDeviceState = new Label
+            {
+                Text = "设备：在线 0 / 启用 0",
+                AutoSize = false,
+                Location = new Point(16, 14),
+                Size = new Size(176, 22),
+                ForeColor = Skin.Muted,
+                Font = Skin.FontUi(9f)
+            };
+            lblSideDbState = new Label
+            {
+                Text = "数据库：未检测",
+                AutoSize = false,
+                Location = new Point(16, 42),
+                Size = new Size(176, 22),
+                ForeColor = Skin.Muted,
+                Font = Skin.FontUi(9f)
+            };
+            sideStatus.Controls.Add(lblSideDeviceState);
+            sideStatus.Controls.Add(lblSideDbState);
+            side.Controls.Add(sideStatus);
             var sideTitle = new Label
             {
                 Text = "功能导航",
@@ -294,6 +322,21 @@ namespace ZKAttendanceCleaner
             var enabled = _devices != null ? _devices.Count(d => d.Enabled) : 0;
             var connected = _devices != null ? _devices.Count(d => d.State == "已连接") : 0;
             lblHeaderStatus.Text = string.Format("设备 {0} 台（启用 {1}，在线 {2}）", _devices == null ? 0 : _devices.Count, enabled, connected);
+            if (lblSideDeviceState != null)
+            {
+                lblSideDeviceState.Text = string.Format("设备：在线 {0} / 启用 {1}", connected, enabled);
+                lblSideDeviceState.ForeColor = enabled == 0 ? Skin.Muted : (connected >= enabled ? Skin.Success : (connected > 0 ? Skin.Warn : Skin.Danger));
+            }
+        }
+
+        private void SetDbStatus(string text, Color color)
+        {
+            if (lblDbState != null) { lblDbState.Text = text; lblDbState.ForeColor = color; }
+            if (lblSideDbState != null)
+            {
+                lblSideDbState.Text = "数据库：" + text.Replace("自动", "");
+                lblSideDbState.ForeColor = color;
+            }
         }
 
         private void ShowHeaderStatus(string text)
@@ -371,7 +414,7 @@ namespace ZKAttendanceCleaner
                 FalseValue = false, TrueValue = true
             });
             dgvDevices.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
-            AddTextColumn(dgvDevices, "State", "状态", 82);
+            AddTextColumn(dgvDevices, "State", "状态", 110);
             AddTextColumn(dgvDevices, "Name", "名称", 184);
             AddTextColumn(dgvDevices, "Ip", "IP 地址", 128);
             AddTextColumn(dgvDevices, "Port", "端口", 64);
@@ -402,6 +445,46 @@ namespace ZKAttendanceCleaner
             dgvDevices.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             dgvDevices.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) BtnReadInfo_Click(null, null); };
             dgvDevices.CellFormatting += DgvDevices_CellFormatting;
+
+            // 右键菜单：连接 / 读取统计 / 上传人员 / Ping / 人员清单
+            var deviceMenu = new ContextMenuStrip();
+            var miConnect = new ToolStripMenuItem("连接设备");
+            miConnect.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) ConnectDeviceSingle(d); };
+            var miStats = new ToolStripMenuItem("读取统计");
+            miStats.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) ReadStatsSingle(d); };
+            var miUpload = new ToolStripMenuItem("上传人员到设备");
+            miUpload.Click += (s, e) =>
+            {
+                var d = GetSelectedDevice();
+                if (d != null) OpenUploadDialog(new List<Device> { d });
+            };
+            var miUsers = new ToolStripMenuItem("人员清单");
+            miUsers.Click += (s, e) => BtnReadInfo_Click(null, null);
+            var miPing = new ToolStripMenuItem("Ping 测试");
+            miPing.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) PingDevice(d); };
+            var miDiag = new ToolStripMenuItem("查看连接诊断");
+            miDiag.Click += (s, e) =>
+            {
+                var d = GetSelectedDevice();
+                if (d == null) return;
+                MessageBox.Show(string.IsNullOrEmpty(d.LastError) ? ("当前状态：" + d.State) : d.LastError, "连接诊断 - " + d.Display,
+                    MessageBoxButtons.OK, d.State == "已连接" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            };
+            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miPing, miDiag });
+            dgvDevices.ContextMenuStrip = deviceMenu;
+            dgvDevices.CellMouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Right && e.RowIndex >= 0)
+                {
+                    dgvDevices.CurrentCell = dgvDevices.Rows[e.RowIndex].Cells[1];
+                }
+            };
+            dgvDevices.CellToolTipTextNeeded += (s, e) =>
+            {
+                if (e.RowIndex < 0) return;
+                var d = dgvDevices.Rows[e.RowIndex].DataBoundItem as Device;
+                if (d != null) e.ToolTipText = string.IsNullOrEmpty(d.LastError) ? d.State : d.LastError;
+            };
 
             root.Controls.Add(scanPanel, 0, 0);
             root.Controls.Add(btnPanel, 0, 1);
@@ -862,7 +945,7 @@ namespace ZKAttendanceCleaner
                     try
                     {
                         zk = new ZkDevice();
-                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return "连接失败，错误码=" + zk.LastErrorCode;
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return BuildConnectFailure(dev, zk.LastErrorCode);
                         string msg;
                         return zk.ClearAttLog(out msg) ? "已清空考勤记录" : msg;
                     }
@@ -891,7 +974,7 @@ namespace ZKAttendanceCleaner
                     try
                     {
                         zk = new ZkDevice();
-                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return "连接失败，错误码=" + zk.LastErrorCode;
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword)) return BuildConnectFailure(dev, zk.LastErrorCode);
                         string msg;
                         zk.ClearAllUsers(enroll => MaintLog("  已删除 " + enroll), out msg);
                         return msg;
@@ -1591,8 +1674,9 @@ namespace ZKAttendanceCleaner
                             zk = new ZkDevice();
                             if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
                             {
-                                var err = "连接失败，错误码=" + zk.LastErrorCode;
-                                SafeInvoke(() => dev.State = err);
+                                int code = zk.LastErrorCode;
+                                string detail = BuildConnectFailure(dev, code);
+                                SafeInvoke(() => { dev.LastError = detail; dev.State = ShortConnectFailure(detail, code); });
                                 return 0;
                             }
                             var info = zk.ReadInfo();
@@ -1622,7 +1706,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => dev.State = "连接+统计超时（120s）");
+                        SafeInvoke(() => { dev.State = "连接+统计超时（120s）"; dev.LastError = "连接+统计超时：120 秒内未完成，请查看设备网络或改用右键单独重试。"; });
                     }
                     done++;
                     int d = done;
@@ -1670,8 +1754,9 @@ namespace ZKAttendanceCleaner
                             zk = new ZkDevice();
                             if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
                             {
-                                var err = "连接失败，错误码=" + zk.LastErrorCode;
-                                SafeInvoke(() => { dev.State = err; RefreshHeaderStatus(); });
+                                int code = zk.LastErrorCode;
+                                string detail = BuildConnectFailure(dev, code);
+                                SafeInvoke(() => { dev.LastError = detail; dev.State = ShortConnectFailure(detail, code); RefreshHeaderStatus(); });
                                 return 0;
                             }
                             DeviceInfo info = null;
@@ -1699,7 +1784,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => { dev.State = "连接超时（20s）"; RefreshHeaderStatus(); });
+                        SafeInvoke(() => { dev.State = "连接超时（20s）"; dev.LastError = "连接超时：20 秒内未返回，请检查 IP/端口/网络。"; RefreshHeaderStatus(); });
                     }
                     done++;
                     int d = done;
@@ -1714,7 +1799,7 @@ namespace ZKAttendanceCleaner
                     _busy = false;
                     btnScan.Enabled = true;
                     int online = _devices.Count(x => x.State == "已连接");
-                    lblScanState.Text = "启动自动连接完成：" + list.Count + " 台（在线 " + online + "）";
+                    lblScanState.Text = "启动自动连接完成：" + list.Count + " 台（在线 " + online + "，失败 " + (list.Count - online) + "）";
                     RefreshHeaderStatus();
                     dgvDevices.Refresh();
                 });
@@ -1749,8 +1834,9 @@ namespace ZKAttendanceCleaner
                             zk = new ZkDevice();
                             if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
                             {
-                                var err = "连接失败，错误码=" + zk.LastErrorCode;
-                                SafeInvoke(() => dev.State = err);
+                                int code = zk.LastErrorCode;
+                                string detail = BuildConnectFailure(dev, code);
+                                SafeInvoke(() => { dev.LastError = detail; dev.State = ShortConnectFailure(detail, code); });
                                 return 0;
                             }
                             var info = zk.ReadInfo();
@@ -1780,7 +1866,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => dev.State = "统计超时（120s）");
+                        SafeInvoke(() => { dev.State = "统计超时（120s）"; dev.LastError = "统计超时：120 秒内未完成，设备可能繁忙或网络不稳定。"; });
                     }
                     done++;
                     int d = done;
@@ -1803,8 +1889,12 @@ namespace ZKAttendanceCleaner
 
         private void BtnPreviewClean_Click(object sender, EventArgs e)
         {
-            if (_busy) return;
-            if (_staff.Count == 0)
+            if (_busy)
+            {
+                MessageBox.Show("当前正在执行设备任务：" + (lblScanState != null ? lblScanState.Text : "请稍候") + "\n\n请等任务完成后再预检。", "预检暂不可用");
+                return;
+            }
+            if (_staff == null || _staff.Count == 0)
             {
                 MessageBox.Show("请先在“数据源”页读取离职名单", "提示");
                 return;
@@ -1847,41 +1937,207 @@ namespace ZKAttendanceCleaner
 
         private void RunDeviceOp(Device dev)
         {
-            if (_busy) return;
+            ConnectDeviceSingle(dev);
+        }
+
+        private static string PingText(Device dev, int timeoutMs)
+        {
+            try
+            {
+                using (var ping = new System.Net.NetworkInformation.Ping())
+                {
+                    var reply = ping.Send(dev.Ip, timeoutMs);
+                    if (reply.Status == System.Net.NetworkInformation.IPStatus.Success)
+                        return "Ping 正常（" + reply.RoundtripTime + " ms）";
+                    return "Ping 不通（" + reply.Status + "）";
+                }
+            }
+            catch (Exception ex)
+            {
+                return "Ping 异常（" + ex.Message + "）";
+            }
+        }
+
+        private static bool PortOpen(Device dev, int timeoutMs)
+        {
+            var client = new System.Net.Sockets.TcpClient();
+            try
+            {
+                var ar = client.BeginConnect(dev.Ip, dev.Port, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(timeoutMs)) return false;
+                client.EndConnect(ar);
+                return true;
+            }
+            catch { return false; }
+            finally { try { client.Close(); } catch { } }
+        }
+
+        /// <summary>连接失败时给出可排查的原因：SDK 错误码 + Ping + 端口连通性。</summary>
+        private static string BuildConnectFailure(Device dev, int code)
+        {
+            string ping = PingText(dev, 1500);
+            bool port = PortOpen(dev, 1500);
+            string detail = string.Format("连接失败：设备返回错误码 {0}；{1}；端口 {2} {3}。排查建议：先确认设备通电和 IP 未变，再检查交换机/防火墙是否放行 {2}，最后核对通讯密码。",
+                code, ping, dev.Port, port ? "可连通" : "不可达（4370 未开放或被拦截）");
+            try { Logger.Info(dev.Display + " " + detail); } catch { }
+            return detail;
+        }
+
+        private static string ShortConnectFailure(string detail, int code)
+        {
+            if (detail.Contains("Ping 不通")) return "连接失败：IP/网线不通";
+            if (detail.Contains("不可达")) return "连接失败：端口不通";
+            return "连接失败：设备拒绝（码 " + code + "）";
+        }
+
+        private void ConnectDeviceSingle(Device dev)
+        {
+            if (dev == null) return;
+            if (_busy)
+            {
+                MessageBox.Show("当前正在执行其他设备任务，请稍后再试。", "提示");
+                return;
+            }
             _busy = true;
             dev.State = "连接中…";
-            Task.Run(() => ZkDevice.RunSta<object>(() =>
+            dev.LastError = "";
+            RefreshHeaderStatus();
+            dgvDevices.Refresh();
+            Task.Run(() =>
             {
-                ZkDevice zk = null;
-                try
+                string failure = null;
+                bool completed = RunStaBounded(20, () =>
                 {
-                    zk = new ZkDevice();
-                    if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                    ZkDevice zk = null;
+                    try
                     {
-                        SafeInvoke(() => { dev.State = "连接失败，错误码=" + zk.LastErrorCode; });
-                        return null;
+                        zk = new ZkDevice();
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                        {
+                            int code = zk.LastErrorCode;
+                            string detail = BuildConnectFailure(dev, code);
+                            failure = detail;
+                            SafeInvoke(() =>
+                            {
+                                dev.LastError = detail;
+                                dev.State = ShortConnectFailure(detail, code);
+                            });
+                            return 0;
+                        }
+                        var info = zk.ReadInfo();
+                        SafeInvoke(() =>
+                        {
+                            dev.Serial = info.Serial;
+                            dev.Model = info.ProductCode;
+                            dev.Firmware = info.Firmware;
+                            dev.State = "已连接";
+                            dev.LastError = "";
+                        });
                     }
-                    var info = zk.ReadInfo();
-                    SafeInvoke(() =>
+                    catch (Exception ex)
                     {
-                        dev.Serial = info.Serial;
-                        dev.Model = info.ProductCode;
-                        dev.Firmware = info.Firmware;
-                        dev.State = "已连接";
-                    });
-                    return null;
-                }
-                catch (Exception ex)
+                        failure = "连接异常：" + ex.Message;
+                        SafeInvoke(() => { dev.State = "异常"; dev.LastError = "连接异常：" + ex.Message; });
+                        Logger.Error(dev.Display + " 连接异常：" + ex);
+                    }
+                    finally
+                    {
+                        if (zk != null) zk.Dispose();
+                    }
+                    return 0;
+                });
+                SafeInvoke(() =>
                 {
-                    SafeInvoke(() => dev.State = "异常：" + ex.Message);
-                    return null;
-                }
-                finally
+                    if (!completed) { dev.State = "连接超时（20s）"; dev.LastError = "连接超时：20 秒内未返回，请检查 IP/端口/网络。"; }
+                    _busy = false;
+                    RefreshHeaderStatus();
+                    dgvDevices.Refresh();
+                    if (!completed) MessageBox.Show(dev.LastError, "连接失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else if (!string.IsNullOrEmpty(failure)) MessageBox.Show(failure, "连接失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                });
+            });
+        }
+
+        private void ReadStatsSingle(Device dev)
+        {
+            if (dev == null) return;
+            if (_busy)
+            {
+                MessageBox.Show("当前正在执行其他设备任务，请稍后再试。", "提示");
+                return;
+            }
+            _busy = true;
+            dev.State = "统计中…";
+            RefreshHeaderStatus();
+            dgvDevices.Refresh();
+            Task.Run(() =>
+            {
+                string failure = null;
+                bool completed = RunStaBounded(120, () =>
                 {
-                    if (zk != null) zk.Dispose();
-                }
-            }));
-            _busy = false;
+                    ZkDevice zk = null;
+                    try
+                    {
+                        zk = new ZkDevice();
+                        if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                        {
+                            int code = zk.LastErrorCode;
+                            string detail = BuildConnectFailure(dev, code);
+                            failure = detail;
+                            SafeInvoke(() => { dev.LastError = detail; dev.State = ShortConnectFailure(detail, code); });
+                            return 0;
+                        }
+                        var info = zk.ReadInfo();
+                        string msg;
+                        var stats = zk.GetStats(out msg);
+                        SafeInvoke(() =>
+                        {
+                            dev.Serial = info.Serial;
+                            dev.Model = info.ProductCode;
+                            dev.Firmware = info.Firmware;
+                            dev.UserCount = stats.Users;
+                            dev.FingerCount = stats.Fingerprints;
+                            dev.FaceCount = stats.Faces;
+                            dev.AdminCount = stats.Admins;
+                            dev.State = "已连接";
+                            dev.LastError = "";
+                        });
+                        Logger.Info("读取统计 " + dev.Display + "：" + msg);
+                    }
+                    catch (Exception ex)
+                    {
+                        SafeInvoke(() => { dev.State = "统计异常"; dev.LastError = "读取统计异常：" + ex.Message; });
+                        Logger.Error(dev.Display + " 读取统计异常：" + ex);
+                    }
+                    finally
+                    {
+                        if (zk != null) zk.Dispose();
+                    }
+                    return 0;
+                });
+                SafeInvoke(() =>
+                {
+                    if (!completed) { dev.State = "统计超时（120s）"; dev.LastError = "读取统计超时：120 秒内未完成，设备可能繁忙或网络不稳定。"; }
+                    _busy = false;
+                    RefreshHeaderStatus();
+                    dgvDevices.Refresh();
+                    if (!completed) MessageBox.Show(dev.LastError, "读取统计失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    else if (!string.IsNullOrEmpty(failure)) MessageBox.Show(failure, "读取统计失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                });
+            });
+        }
+
+        private void PingDevice(Device dev)
+        {
+            if (dev == null) return;
+            Task.Run(() =>
+            {
+                string ping = PingText(dev, 3000);
+                bool port = PortOpen(dev, 3000);
+                string text = string.Format("设备：{0}\nIP：{1}\n端口：{2}\n\n{3}\n端口 {2}：{4}",
+                    dev.Display, dev.Ip, dev.Port, ping, port ? "可连通" : "不可达（未开放或被拦截）");
+                SafeInvoke(() => MessageBox.Show(text, "Ping 测试", MessageBoxButtons.OK, port ? MessageBoxIcon.Information : MessageBoxIcon.Warning));
+            });
         }
 
         private Device GetSelectedDevice()
@@ -1906,8 +2162,7 @@ namespace ZKAttendanceCleaner
         private void BtnSaveSource_Click(object sender, EventArgs e)
         {
             SaveSettingsFromUi();
-            lblDbState.Text = "配置已保存到 settings.xml";
-            lblDbState.ForeColor = Color.ForestGreen;
+            SetDbStatus("配置已保存，待重新检测", Color.ForestGreen);
             Logger.Info("数据源配置已保存");
         }
 
@@ -1922,13 +2177,12 @@ namespace ZKAttendanceCleaner
             if (!fromAuto) SaveSettingsFromUi();
             if (string.IsNullOrWhiteSpace(_settings.DbServer) || string.IsNullOrWhiteSpace(_settings.DbName))
             {
-                if (fromAuto) { lblDbState.Text = "未配置数据库"; lblDbState.ForeColor = Skin.Muted; }
+                if (fromAuto) SetDbStatus("未配置数据库", Skin.Muted);
                 else MessageBox.Show("请先填写服务器和数据库名");
                 return;
             }
             btnTestDb.Enabled = false;
-            lblDbState.Text = fromAuto ? "自动连接中…" : "连接中…";
-            lblDbState.ForeColor = Skin.Muted;
+            SetDbStatus(fromAuto ? "自动连接中…" : "连接中…", Skin.Muted);
             Task.Run(() =>
             {
                 try
@@ -1936,12 +2190,12 @@ namespace ZKAttendanceCleaner
                     using (var conn = new System.Data.SqlClient.SqlConnection(StaffSource.BuildConnectionString(_settings)))
                     {
                         conn.Open();
-                        SafeInvoke(() => { lblDbState.Text = fromAuto ? "自动连接成功" : "连接成功"; lblDbState.ForeColor = Color.ForestGreen; });
+                        SafeInvoke(() => SetDbStatus(fromAuto ? "自动连接成功" : "连接成功", Color.ForestGreen));
                     }
                 }
                 catch (Exception ex)
                 {
-                    SafeInvoke(() => { lblDbState.Text = (fromAuto ? "自动连接失败：" : "失败：") + ex.Message; lblDbState.ForeColor = Color.Firebrick; });
+                    SafeInvoke(() => SetDbStatus((fromAuto ? "自动连接失败：" : "失败：") + ex.Message, Color.Firebrick));
                 }
                 finally
                 {
@@ -2207,6 +2461,10 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
+
+
+
 
 
 

@@ -22,6 +22,7 @@ namespace ZKAttendanceCleaner.Core
         [XmlIgnore] public string Firmware { get; set; } = "";
         [XmlIgnore] public bool Selected { get; set; }
         [XmlIgnore] public string State { get; set; } = "未连接";
+        [XmlIgnore] public string LastError { get; set; } = "";
         [XmlIgnore] public int UserCount { get; set; } = -1;
         [XmlIgnore] public int FingerCount { get; set; } = -1;
         [XmlIgnore] public int FaceCount { get; set; } = -1;
