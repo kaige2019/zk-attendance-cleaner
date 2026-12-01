@@ -55,6 +55,10 @@ namespace ZKAttendanceCleaner
         private ProgressBar progressRun;
         private Label lblRunProgress;
         private Label lblRunHint;
+        private Button btnSelectAllResults;
+        private Label lblSelection;
+        private Form _toast;
+        private System.Windows.Forms.Timer _toastTimer;
         private List<CleanPlanItem> _pendingPlan;
 
         // 日志页
@@ -83,7 +87,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.5";
+            Text = "中控考勤门禁批量管理平台 v2.4.6";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -786,12 +790,25 @@ namespace ZKAttendanceCleaner
                 Dock = DockStyle.Fill,
                 AutoGenerateColumns = false,
                 AllowUserToAddRows = false,
-                ReadOnly = true,
+                AllowUserToDeleteRows = false,
+                ReadOnly = false,
+                EditMode = DataGridViewEditMode.EditOnEnter,
                 RowHeadersVisible = false,
                 BackgroundColor = Color.White,
                 DataSource = new BindingSource { DataSource = _viewResults }
             };
-            var cTime = new DataGridViewTextBoxColumn { DataPropertyName = "Time", HeaderText = "时间", Width = 140, DefaultCellStyle = new DataGridViewCellStyle { Format = "yyyy-MM-dd HH:mm:ss" } };
+            var cSelect = new DataGridViewCheckBoxColumn
+            {
+                DataPropertyName = "Selected",
+                HeaderText = "全选",
+                Width = 52,
+                MinimumWidth = 46,
+                FillWeight = 46,
+                SortMode = DataGridViewColumnSortMode.NotSortable,
+                ReadOnly = false
+            };
+            dgvResult.Columns.Add(cSelect);
+            var cTime = new DataGridViewTextBoxColumn { DataPropertyName = "Time", HeaderText = "时间", Width = 140, ReadOnly = true, DefaultCellStyle = new DataGridViewCellStyle { Format = "yyyy-MM-dd HH:mm:ss" } };
             dgvResult.Columns.Add(cTime);
             AddTextColumn(dgvResult, "Device", "设备", 200);
             AddTextColumn(dgvResult, "EmpId", "工号", 90);
@@ -803,9 +820,16 @@ namespace ZKAttendanceCleaner
             {
                 col.FillWeight = Math.Max(70, col.Width);
                 col.MinimumWidth = 70;
+                if (col != cSelect) col.ReadOnly = true;
             }
+            cSelect.FillWeight = 50;
+            cSelect.MinimumWidth = 46;
             dgvResult.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             dgvResult.CellFormatting += DgvResult_CellFormatting;
+            dgvResult.CurrentCellDirtyStateChanged += DgvResult_CurrentCellDirtyStateChanged;
+            dgvResult.CellValueChanged += DgvResult_CellValueChanged;
+            dgvResult.CellBeginEdit += DgvResult_CellBeginEdit;
+            dgvResult.ColumnHeaderMouseClick += DgvResult_ColumnHeaderMouseClick;
 
             // 查找 / 类型筛选 / 完成进度
             var filterBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, Padding = new Padding(0, 2, 0, 4) };
@@ -814,10 +838,16 @@ namespace ZKAttendanceCleaner
             txtResultSearch.TextChanged += (s, e) => RefreshResultView();
             filterBar.Controls.Add(txtResultSearch);
             cmbResultType = new ComboBox { Width = 120, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 12, 0) };
-            cmbResultType.Items.AddRange(new object[] { "全部类型", "已删除", "未找到", "跳过", "失败", "设备失败" });
+            cmbResultType.Items.AddRange(new object[] { "全部类型", "待删除", "已删除", "未找到", "跳过", "失败", "设备失败" });
             cmbResultType.SelectedIndex = 0;
             cmbResultType.SelectedIndexChanged += (s, e) => RefreshResultView();
             filterBar.Controls.Add(cmbResultType);
+            btnSelectAllResults = MakeButton("全选待删", 82, (s, e) => ToggleAllPending());
+            btnSelectAllResults.Height = 28;
+            btnSelectAllResults.Margin = new Padding(0, 4, 10, 0);
+            filterBar.Controls.Add(btnSelectAllResults);
+            lblSelection = new Label { Text = "已选 0 / 待删 0", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 7, 8, 0) };
+            filterBar.Controls.Add(lblSelection);
             filterBar.Controls.Add(new Label { Text = "完成进度", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(8, 8, 6, 0) });
             progressRun = new ProgressBar { Width = 160, Height = 16, Margin = new Padding(0, 6, 8, 0), Style = ProgressBarStyle.Continuous };
             filterBar.Controls.Add(progressRun);
@@ -866,7 +896,110 @@ namespace ZKAttendanceCleaner
             if (text == "已删除") e.CellStyle.ForeColor = Skin.Success;
             else if (text == "未找到") e.CellStyle.ForeColor = Skin.Muted;
             else if (text == "失败" || text == "设备失败") e.CellStyle.ForeColor = Skin.Danger;
+            else if (text == "待删除") e.CellStyle.ForeColor = Skin.Warn;
             else e.CellStyle.ForeColor = Skin.Warn;
+        }
+
+        private void DgvResult_CurrentCellDirtyStateChanged(object sender, EventArgs e)
+        {
+            if (dgvResult == null || !dgvResult.IsCurrentCellDirty) return;
+            if (dgvResult.CurrentCell != null && dgvResult.CurrentCell.ColumnIndex == 0)
+                dgvResult.CommitEdit(DataGridViewDataErrorContexts.Commit);
+        }
+
+        private void DgvResult_CellValueChanged(object sender, DataGridViewCellEventArgs e)
+        {
+            if (dgvResult == null || e.RowIndex < 0 || e.ColumnIndex != 0) return;
+            var row = dgvResult.Rows[e.RowIndex].DataBoundItem as CleanLogItem;
+            if (row == null || !row.IsPending) return;
+            dgvResult.Invalidate();
+            UpdatePendingUi();
+        }
+
+        private void DgvResult_CellBeginEdit(object sender, DataGridViewCellCancelEventArgs e)
+        {
+            if (e.ColumnIndex != 0) return;
+            if (dgvResult == null || e.RowIndex < 0) return;
+            var row = dgvResult.Rows[e.RowIndex].DataBoundItem as CleanLogItem;
+            if (row == null || !row.IsPending) e.Cancel = true;
+        }
+
+        private void DgvResult_ColumnHeaderMouseClick(object sender, DataGridViewCellMouseEventArgs e)
+        {
+            if (e.ColumnIndex == 0) ToggleAllPending();
+        }
+
+        /// <summary>全选/取消全选当前待删除清单，已完成的结果行不参与。</summary>
+        private void ToggleAllPending()
+        {
+            if (_busy) return;
+            var pending = _results.Where(x => x.IsPending).ToList();
+            if (pending.Count == 0)
+            {
+                MessageBox.Show("当前没有待删除人员，请先点「预检待删人员」生成清单。", "提示");
+                return;
+            }
+            bool all = pending.All(x => x.Selected);
+            foreach (var it in pending) it.Selected = !all;
+            dgvResult.Invalidate();
+            dgvResult.Refresh();
+            UpdatePendingUi();
+        }
+
+        /// <summary>把预检确认的人员写进下方结果表，形成可逐条勾选的待删清单。</summary>
+        private void ShowPendingRows(List<CleanPlanItem> items)
+        {
+            if (items == null) items = new List<CleanPlanItem>();
+            for (int i = _results.Count - 1; i >= 0; i--)
+                if (_results[i].IsPending) _results.RemoveAt(i);
+
+            _pendingPlan = items;
+            int insert = 0;
+            foreach (var p in items)
+            {
+                p.Selected = true;
+                var row = new CleanLogItem
+                {
+                    Time = DateTime.Now,
+                    Device = p.Device,
+                    EmpId = p.EmpId,
+                    Name = p.StaffName,
+                    Result = CleanResult.Pending,
+                    Message = "待删除：登记号 " + p.Enroll + (string.IsNullOrEmpty(p.DeviceUserName) ? "" : "，设备姓名 " + p.DeviceUserName),
+                    Plan = p,
+                    IsPending = true
+                };
+                row.Selected = true;
+                _results.Insert(insert++, row);
+            }
+
+            if (cmbResultType != null) cmbResultType.SelectedIndex = 0;
+            if (txtResultSearch != null) txtResultSearch.Clear();
+            RefreshResultView();
+            UpdatePendingUi();
+            if (_pendingPlan.Count > 0)
+                ShowHeaderStatus("待删除清单 " + _pendingPlan.Count + " 人已写入执行结果，请勾选后执行");
+        }
+
+        private void UpdatePendingUi()
+        {
+            int total = _results.Count(x => x.IsPending);
+            int selected = _results.Count(x => x.IsPending && x.Selected);
+            if (lblSelection != null) lblSelection.Text = "已选 " + selected + " / 待删 " + total;
+            if (btnSelectAllResults != null)
+                btnSelectAllResults.Text = (total > 0 && selected == total) ? "取消全选" : "全选待删";
+            if (_busy) return;
+            if (btnRunNow != null)
+                btnRunNow.Text = selected > 0 ? "立即执行清理 (" + selected + ")" : "立即执行清理";
+            if (lblRunHint != null)
+            {
+                if (selected > 0)
+                    lblRunHint.Text = "已选择 " + selected + " 人，点「立即执行清理」后先备份设备数据，再逐条删除。";
+                else if (total > 0)
+                    lblRunHint.Text = "待删除清单已生成，请在上方表格勾选要删除的人员。";
+                else
+                    lblRunHint.Text = "先点「预检待删人员」生成清单，勾选人员后点「立即执行清理」逐条删除。";
+            }
         }
 
         private TabPage BuildMaintenancePage()
@@ -1198,11 +1331,75 @@ namespace ZKAttendanceCleaner
                         lblUpdateState.ForeColor = newer ? Skin.Success : Skin.Muted;
                     }
 
+                    if (!newer)
+                    {
+                        // 没有新版本不弹升级对话框，只给一个 5 秒自动消失的轻提示。
+                        ShowToast("已经是最新版了");
+                        return;
+                    }
+
                     using (var dlg = new UpdateDialog(latest, UpdateService.LocalVersion, null))
                         dlg.ShowDialog(this);
                 });
             });
         }
+
+        /// <summary>右下角轻提示，5 秒自动关闭；用于“已是最新版”等不需要用户操作的提示。</summary>
+        private void ShowToast(string text)
+        {
+            try
+            {
+                if (_toast != null && !_toast.IsDisposed) _toast.Close();
+                if (_toastTimer != null) { _toastTimer.Stop(); _toastTimer.Dispose(); }
+
+                var toast = new Form
+                {
+                    FormBorderStyle = FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition = FormStartPosition.Manual,
+                    ClientSize = new Size(340, 82),
+                    BackColor = Skin.Border,
+                    TopMost = true,
+                    Padding = new Padding(1)
+                };
+                var body = new Panel { Dock = DockStyle.Fill, BackColor = Skin.Surface };
+                var lbl = new Label
+                {
+                    Text = text,
+                    Dock = DockStyle.Fill,
+                    TextAlign = ContentAlignment.MiddleCenter,
+                    Font = Skin.FontUi(12f, FontStyle.Bold),
+                    ForeColor = Skin.Text,
+                    Padding = new Padding(12)
+                };
+                body.Controls.Add(lbl);
+                toast.Controls.Add(body);
+                toast.Click += (s, e) => toast.Close();
+                lbl.Click += (s, e) => toast.Close();
+
+                var area = Screen.FromControl(this).WorkingArea;
+                toast.Location = new Point(area.Right - toast.Width - 20, area.Bottom - toast.Height - 20);
+
+                var timer = new System.Windows.Forms.Timer { Interval = 5000 };
+                timer.Tick += (s, e) =>
+                {
+                    timer.Stop();
+                    if (!toast.IsDisposed) toast.Close();
+                };
+                toast.FormClosed += (s, e) =>
+                {
+                    timer.Stop();
+                    timer.Dispose();
+                    if (_toast == toast) _toast = null;
+                };
+                _toast = toast;
+                _toastTimer = timer;
+                toast.Show(this);
+                timer.Start();
+            }
+            catch { }
+        }
+
 
         private static string FormatVersion(Version v)
         {
@@ -1990,14 +2187,7 @@ namespace ZKAttendanceCleaner
                     {
                         if (f.ShowDialog(this) == DialogResult.OK)
                         {
-                            _pendingPlan = f.ConfirmedItems;
-                            if (_pendingPlan != null && _pendingPlan.Count > 0)
-                            {
-                                btnRunNow.Text = "立即执行清理 (" + _pendingPlan.Count + ")";
-                                if (lblRunHint != null)
-                                    lblRunHint.Text = "已确认 " + _pendingPlan.Count + " 人，点「立即执行清理」直接删除这份清单，不再重复检查。";
-                                ShowHeaderStatus("已确认待删清单 " + _pendingPlan.Count + " 人，等待执行");
-                            }
+                            ShowPendingRows(f.ConfirmedItems);
                         }
                     }
                     dgvDevices.Refresh();
@@ -2322,21 +2512,28 @@ namespace ZKAttendanceCleaner
         private void BtnRunNow_Click(object sender, EventArgs e)
         {
             if (_pendingPlan != null && _pendingPlan.Count > 0)
+            {
+                if (!_pendingPlan.Any(p => p.Selected && p.WillDelete && !string.IsNullOrEmpty(p.Enroll)))
+                {
+                    MessageBox.Show("待删除清单里还没有勾选人员，请先在执行结果表勾选要删除的人。", "提示");
+                    return;
+                }
                 ExecuteConfirmedPlan();
+            }
             else
                 ExecuteCleanup(false);
         }
 
-        /// <summary>执行用户在预检清单里确认的行：直接按登记号删除，不再重新检查设备人员。</summary>
+        /// <summary>执行结果表里勾选的待删行：先备份设备数据，再按登记号逐条删除，不重新检查人员。</summary>
         private void ExecuteConfirmedPlan()
         {
             if (_busy) return;
-            var plan = _pendingPlan == null ? new List<CleanPlanItem>() : _pendingPlan.ToList();
+            var plan = _pendingPlan == null
+                ? new List<CleanPlanItem>()
+                : _pendingPlan.Where(p => p.Selected && p.WillDelete && !string.IsNullOrEmpty(p.Enroll)).ToList();
             if (plan.Count == 0)
             {
-                _pendingPlan = null;
-                btnRunNow.Text = "立即执行清理";
-                ExecuteCleanup(false);
+                MessageBox.Show("待删除清单里还没有勾选人员，请先在执行结果表勾选要删除的人。", "提示");
                 return;
             }
 
@@ -2345,8 +2542,6 @@ namespace ZKAttendanceCleaner
 
             _busy = true;
             SetRunButtons(false);
-            _results.Clear();
-            _viewResults.Clear();
             int total = plan.Count;
             int done = 0;
             int deleted = 0;
@@ -2354,22 +2549,83 @@ namespace ZKAttendanceCleaner
             {
                 progressRun.Maximum = total;
                 progressRun.Value = 0;
-                lblRunProgress.Text = "0 / " + total + "，已删除 0";
+                lblRunProgress.Text = "0 / " + total + "，正在备份…";
             }
-            if (lblRunHint != null) lblRunHint.Text = "正在按已确认清单删除 " + total + " 条，不再重复检查…";
+            if (lblRunHint != null) lblRunHint.Text = "正在备份 " + total + " 条待删人员的设备数据，备份完成后逐条删除…";
 
             Task.Run(() =>
             {
-                string summary;
+                string summary = null;
+                string backupPath = null;
+
+                // 先把清单涉及的设备人员数据完整备份，备份失败不执行删除。
+                try
+                {
+                    var involved = new List<Device>();
+                    foreach (var p in plan)
+                    {
+                        var key = string.IsNullOrEmpty(p.DeviceKey) ? p.Ip : p.DeviceKey;
+                        if (involved.Any(d => d.Key == key || d.Ip == key)) continue;
+                        var dev = devices.FirstOrDefault(d => d.Key == key || d.Ip == key);
+                        if (dev != null) involved.Add(dev);
+                    }
+                    if (involved.Count == 0) throw new Exception("找不到待删人员对应的设备");
+                    backupPath = BackupService.Backup(involved, false, line =>
+                    {
+                        Logger.Info("[删除前备份] " + line);
+                        SafeInvoke(() =>
+                        {
+                            if (lblRunProgress != null) lblRunProgress.Text = "备份中：" + line;
+                            if (lblRunHint != null) lblRunHint.Text = "正在备份：" + line;
+                        });
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("删除前备份失败，已取消删除：" + ex.Message);
+                    SafeInvoke(() =>
+                    {
+                        MessageBox.Show("删除前备份失败，已取消删除，未改动设备数据。\n\n原因：" + ex.Message, "已取消删除");
+                        if (lblRunHint != null) lblRunHint.Text = "备份失败，待删除清单仍保留，可重新执行。";
+                        UpdatePendingUi();
+                        SetRunButtons(true);
+                        _busy = false;
+                    });
+                    return;
+                }
+
+                SafeInvoke(() =>
+                {
+                    if (progressRun != null)
+                    {
+                        progressRun.Maximum = total;
+                        progressRun.Value = 0;
+                        lblRunProgress.Text = "0 / " + total + "，备份完成，开始逐条删除";
+                    }
+                    if (lblRunHint != null) lblRunHint.Text = "备份完成：" + System.IO.Path.GetFileName(backupPath) + "，开始逐条删除…";
+                });
+
                 try
                 {
                     summary = CleanupEngine.DeletePlanned(devices, plan, item =>
                         SafeInvoke(() =>
                         {
-                            _results.Add(item);
-                            if (PassesResultFilter(item)) _viewResults.Add(item);
+                            var row = _results.FirstOrDefault(x => x.Plan == item.Plan);
+                            if (row != null)
+                            {
+                                row.Time = item.Time;
+                                row.Result = item.Result;
+                                row.Message = item.Message;
+                                row.IsPending = false;
+                                row.Selected = false;
+                            }
+                            else
+                            {
+                                _results.Add(item);
+                            }
                             done++;
                             if (item.Result == CleanResult.Deleted) deleted++;
+                            RefreshResultView();
                             if (progressRun != null)
                             {
                                 progressRun.Value = Math.Min(done, progressRun.Maximum);
@@ -2385,12 +2641,14 @@ namespace ZKAttendanceCleaner
 
                 SafeInvoke(() =>
                 {
-                    _pendingPlan = null;
-                    btnRunNow.Text = "立即执行清理";
+                    // 正常完成时清单已无待删行；异常中断时保留剩余行，便于再次执行。
+                    var remain = _results.Where(x => x.IsPending && x.Plan != null).Select(x => x.Plan).ToList();
+                    _pendingPlan = remain.Count > 0 ? remain : null;
+                    UpdatePendingUi();
                     if (lblRunHint != null)
-                        lblRunHint.Text = "先预检勾选要删除的人员并确认，再点「立即执行清理」直接删除，不再重复检查。";
+                        lblRunHint.Text = "执行完成。备份：" + backupPath;
                     var csv = _results.Count > 0 ? CleanupEngine.ExportCsv(_results) : "";
-                    MessageBox.Show(summary + (csv.Length > 0 ? "\n\n明细已导出：\n" + csv : ""), "执行完成");
+                    MessageBox.Show(summary + "\n\n删除前备份：" + backupPath + (csv.Length > 0 ? "\n结果明细：" + csv : ""), "执行完成");
                     SetRunButtons(true);
                     _busy = false;
                     dgvDevices.Refresh();

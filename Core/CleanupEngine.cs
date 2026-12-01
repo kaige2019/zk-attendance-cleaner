@@ -244,10 +244,10 @@ namespace ZKAttendanceCleaner.Core
                     continue;
                 }
 
-                var logs = ZkDevice.RunSta(() =>
+                ZkDevice.RunSta(() =>
                 {
-                    var results = new List<CleanLogItem>();
                     ZkDevice conn = null;
+                    int index = 0;
                     try
                     {
                         conn = new ZkDevice();
@@ -255,52 +255,51 @@ namespace ZKAttendanceCleaner.Core
                         {
                             foreach (var it in kv.Value)
                             {
-                                var fail = LogOf(it, CleanResult.ConnectFailed,
-                                    "设备连接失败，错误码=" + conn.LastErrorCode);
-                                results.Add(fail);
+                                it.Status = "删除失败：设备连接失败，错误码=" + conn.LastErrorCode;
+                                it.Selected = false;
+                                failed++;
+                                var fail = LogOf(it, CleanResult.ConnectFailed, it.Status);
+                                if (onItem != null) onItem(fail);
+                                if (onLog != null) onLog(it.Device + "：" + it.Status);
                             }
-                            return results;
+                            devFail++;
+                            return 0;
                         }
 
-                        foreach (var it in kv.Value)
+                        // 一条一条删、一条一条回写界面，删除过程中就能看到逐行结果。
+                        for (index = 0; index < kv.Value.Count; index++)
                         {
+                            var it = kv.Value[index];
                             string message;
                             bool ok = conn.DeleteUser(it.Enroll, 12, out message);
-                            results.Add(LogOf(it, ok ? CleanResult.Deleted : CleanResult.DeleteFailed,
-                                ok ? "已按预检清单直接删除" : message));
+                            it.Status = ok ? "已删除（直接按预检清单）" : ("删除失败：" + message);
+                            it.Selected = false;
+                            if (ok) deleted++; else failed++;
+                            var log = LogOf(it, ok ? CleanResult.Deleted : CleanResult.DeleteFailed,
+                                ok ? "已按预检清单直接删除" : message);
+                            if (onItem != null) onItem(log);
+                            if (onLog != null) onLog(log.ToLine());
                         }
                     }
                     catch (Exception ex)
                     {
-                        foreach (var it in kv.Value)
-                            results.Add(LogOf(it, CleanResult.DeleteFailed, "异常：" + ex.Message));
+                        for (int i = index; i < kv.Value.Count; i++)
+                        {
+                            var it = kv.Value[i];
+                            it.Status = "删除失败：异常：" + ex.Message;
+                            it.Selected = false;
+                            failed++;
+                            var log = LogOf(it, CleanResult.DeleteFailed, "异常：" + ex.Message);
+                            if (onItem != null) onItem(log);
+                            if (onLog != null) onLog(log.ToLine());
+                        }
                     }
                     finally
                     {
                         if (conn != null) conn.Dispose();
                     }
-                    return results;
+                    return 0;
                 });
-
-                for (int i = 0; i < logs.Count; i++)
-                {
-                    var log = logs[i];
-                    CleanPlanItem it = i < kv.Value.Count ? kv.Value[i] : null;
-
-                    if (log.Result == CleanResult.Deleted)
-                    {
-                        if (it != null) it.Status = "已删除（直接按预检清单）";
-                        deleted++;
-                    }
-                    else
-                    {
-                        if (it != null) it.Status = "删除失败：" + log.Message;
-                        if (log.Result == CleanResult.ConnectFailed) devFail++; else failed++;
-                    }
-                    if (it != null) it.Selected = false;
-                    if (onItem != null) onItem(log);
-                    if (onLog != null) onLog(log.ToLine());
-                }
             }
 
             return string.Format("直接删除完成：已删除 {0} 条，失败 {1} 条，设备连接失败 {2} 台次",
@@ -315,7 +314,8 @@ namespace ZKAttendanceCleaner.Core
                 EmpId = item.EmpId,
                 Name = item.StaffName,
                 Result = result,
-                Message = message
+                Message = message,
+                Plan = item
             };
         }
 

@@ -160,7 +160,8 @@ namespace ZKAttendanceCleaner.Core
         NotOnDevice,
         DeleteFailed,
         ConnectFailed,
-        Skipped
+        Skipped,
+        Pending
     }
 
     public class CleanLogItem
@@ -171,6 +172,21 @@ namespace ZKAttendanceCleaner.Core
         public string Name { get; set; } = "";
         public CleanResult Result { get; set; } = CleanResult.Skipped;
         public string Message { get; set; } = "";
+
+        /// <summary>清单待删除行对应的原始预检项；普通结果行为 null。</summary>
+        public CleanPlanItem Plan { get; set; }
+
+        /// <summary>是否仍在待删除清单中（执行后置 false，行保留为结果）。</summary>
+        public bool IsPending { get; set; }
+
+        private bool _selected;
+
+        /// <summary>结果表勾选状态；待删除行直接与预检项共享勾选。</summary>
+        public bool Selected
+        {
+            get { return Plan != null ? Plan.Selected : _selected; }
+            set { _selected = value; if (Plan != null) Plan.Selected = value; }
+        }
 
         public string ToLine()
         {
@@ -189,6 +205,7 @@ namespace ZKAttendanceCleaner.Core
                     case CleanResult.NotOnDevice: return "未找到";
                     case CleanResult.DeleteFailed: return "失败";
                     case CleanResult.ConnectFailed: return "设备失败";
+                    case CleanResult.Pending: return "待删除";
                     default: return "跳过";
                 }
             }
