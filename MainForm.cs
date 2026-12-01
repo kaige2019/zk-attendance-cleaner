@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -18,6 +18,7 @@ namespace ZKAttendanceCleaner
         private readonly AppSettings _settings;
         private BindingList<Device> _devices;
         private readonly BindingList<CleanLogItem> _results = new BindingList<CleanLogItem>();
+        private readonly BindingList<CleanLogItem> _viewResults = new BindingList<CleanLogItem>();
         private List<Staff> _staff = new List<Staff>();
         private CancellationTokenSource _scanCts;
         private int _scanTotal;
@@ -48,6 +49,10 @@ namespace ZKAttendanceCleaner
         private Button btnRunNow, btnExportCsv, btnRegisterTask;
         private Label lblTaskState;
         private DataGridView dgvResult;
+        private TextBox txtResultSearch;
+        private ComboBox cmbResultType;
+        private ProgressBar progressRun;
+        private Label lblRunProgress;
 
         // 日志页
         private RichTextBox rtbLog;
@@ -75,7 +80,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.3.6";
+            Text = "中控考勤门禁批量管理平台 v2.3.7";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -651,7 +656,7 @@ namespace ZKAttendanceCleaner
             };
             btnRow.Controls.Add(hint);
 
-            var resultCard = new Card("执行结果") { Dock = DockStyle.Fill, Padding = new Padding(14, 44, 14, 12) };
+            var resultCard = new Card("执行结果") { Dock = DockStyle.Fill, Padding = new Padding(14, 44, 14, 10) };
             dgvResult = new DataGridView
             {
                 Dock = DockStyle.Fill,
@@ -660,28 +665,84 @@ namespace ZKAttendanceCleaner
                 ReadOnly = true,
                 RowHeadersVisible = false,
                 BackgroundColor = Color.White,
-                DataSource = new BindingSource { DataSource = _results }
+                DataSource = new BindingSource { DataSource = _viewResults }
             };
             var cTime = new DataGridViewTextBoxColumn { DataPropertyName = "Time", HeaderText = "时间", Width = 140, DefaultCellStyle = new DataGridViewCellStyle { Format = "yyyy-MM-dd HH:mm:ss" } };
             dgvResult.Columns.Add(cTime);
             AddTextColumn(dgvResult, "Device", "设备", 200);
-            AddTextColumn(dgvResult, "EmpId", "工号", 100);
-            AddTextColumn(dgvResult, "Name", "姓名", 100);
-            AddTextColumn(dgvResult, "Result", "结果", 100);
+            AddTextColumn(dgvResult, "EmpId", "工号", 90);
+            AddTextColumn(dgvResult, "Name", "姓名", 90);
+            AddTextColumn(dgvResult, "ResultType", "类型", 80);
+            AddTextColumn(dgvResult, "MatchType", "匹配方式", 80);
             AddTextColumn(dgvResult, "Message", "说明", 300);
             foreach (DataGridViewColumn col in dgvResult.Columns)
             {
-                col.FillWeight = Math.Max(80, col.Width);
-                col.MinimumWidth = 80;
+                col.FillWeight = Math.Max(70, col.Width);
+                col.MinimumWidth = 70;
             }
             dgvResult.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            dgvResult.CellFormatting += DgvResult_CellFormatting;
+
+            // 查找 / 类型筛选 / 完成进度
+            var filterBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, Padding = new Padding(0, 2, 0, 4) };
+            filterBar.Controls.Add(new Label { Text = "查找", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 8, 6, 0) });
+            txtResultSearch = new TextBox { Width = 210, Margin = new Padding(0, 4, 10, 0) };
+            txtResultSearch.TextChanged += (s, e) => RefreshResultView();
+            filterBar.Controls.Add(txtResultSearch);
+            cmbResultType = new ComboBox { Width = 120, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 12, 0) };
+            cmbResultType.Items.AddRange(new object[] { "全部类型", "已删除", "未找到", "跳过", "失败", "设备失败" });
+            cmbResultType.SelectedIndex = 0;
+            cmbResultType.SelectedIndexChanged += (s, e) => RefreshResultView();
+            filterBar.Controls.Add(cmbResultType);
+            filterBar.Controls.Add(new Label { Text = "完成进度", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(8, 8, 6, 0) });
+            progressRun = new ProgressBar { Width = 160, Height = 16, Margin = new Padding(0, 6, 8, 0), Style = ProgressBarStyle.Continuous };
+            filterBar.Controls.Add(progressRun);
+            lblRunProgress = new Label { Text = "尚未执行", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 7, 0, 0) };
+            filterBar.Controls.Add(lblRunProgress);
+
             resultCard.Controls.Add(dgvResult);
+            resultCard.Controls.Add(filterBar);
 
             root.Controls.Add(opt, 0, 0);
             root.Controls.Add(btnRow, 0, 1);
             root.Controls.Add(resultCard, 0, 2);
             page.Controls.Add(root);
             return page;
+        }
+
+        private bool PassesResultFilter(CleanLogItem it)
+        {
+            if (it == null) return false;
+            string type = cmbResultType == null ? "全部类型" : Convert.ToString(cmbResultType.SelectedItem ?? "全部类型");
+            if (!string.IsNullOrEmpty(type) && type != "全部类型" && it.ResultType != type) return false;
+            string key = txtResultSearch == null ? "" : txtResultSearch.Text.Trim();
+            if (key.Length == 0) return true;
+            return (it.Device ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                || (it.EmpId ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                || (it.Name ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                || (it.Message ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private void RefreshResultView()
+        {
+            if (dgvResult == null || dgvResult.IsDisposed) return;
+            _viewResults.RaiseListChangedEvents = false;
+            _viewResults.Clear();
+            foreach (var it in _results)
+                if (PassesResultFilter(it)) _viewResults.Add(it);
+            _viewResults.RaiseListChangedEvents = true;
+            _viewResults.ResetBindings();
+        }
+
+        private void DgvResult_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
+        {
+            if (dgvResult == null || e.RowIndex < 0 || e.ColumnIndex < 0) return;
+            if (dgvResult.Columns[e.ColumnIndex].DataPropertyName != "ResultType") return;
+            string text = Convert.ToString(e.Value) ?? "";
+            if (text == "已删除") e.CellStyle.ForeColor = Skin.Success;
+            else if (text == "未找到") e.CellStyle.ForeColor = Skin.Muted;
+            else if (text == "失败" || text == "设备失败") e.CellStyle.ForeColor = Skin.Danger;
+            else e.CellStyle.ForeColor = Skin.Warn;
         }
 
         private TabPage BuildMaintenancePage()
@@ -1528,7 +1589,6 @@ namespace ZKAttendanceCleaner
                                 return 0;
                             }
                             var info = zk.ReadInfo();
-                            // v2.3.6：连接后立即读取人员/指纹/人脸/管理员统计，不用再点一次“读取统计”
                             string msg;
                             var stats = zk.GetStats(out msg);
                             SafeInvoke(() =>
@@ -1883,9 +1943,19 @@ namespace ZKAttendanceCleaner
             _settings.LastAutoRunDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
             _settings.Save();
             _results.Clear();
+            _viewResults.Clear();
+            var staff = _staff.ToList();
+            int totalSteps = Math.Max(1, devices.Count * staff.Count);
+            int doneSteps = 0;
+            int deletedCount = 0;
+            if (progressRun != null)
+            {
+                progressRun.Maximum = totalSteps;
+                progressRun.Value = 0;
+                lblRunProgress.Text = "0 / " + totalSteps + "，已删除 0";
+            }
             SetRunButtons(false);
 
-            var staff = _staff.ToList();
             Task.Run(() =>
             {
                 try
@@ -1895,7 +1965,18 @@ namespace ZKAttendanceCleaner
                         syncSummary = CleanupEngine.SyncAllDeviceTime(devices, line => Logger.Info(line));
 
                     var summary = CleanupEngine.Run(devices, staff, _settings, item =>
-                        SafeInvoke(() => _results.Add(item)));
+                        SafeInvoke(() =>
+                        {
+                            _results.Add(item);
+                            if (PassesResultFilter(item)) _viewResults.Add(item);
+                            doneSteps++;
+                            if (item.Result == CleanResult.Deleted) deletedCount++;
+                            if (progressRun != null)
+                            {
+                                progressRun.Value = Math.Min(doneSteps, progressRun.Maximum);
+                                lblRunProgress.Text = Math.Min(doneSteps, totalSteps) + " / " + totalSteps + "，已删除 " + deletedCount;
+                            }
+                        }));
                     SafeInvoke(() =>
                     {
                         var csv = _results.Count > 0 ? CleanupEngine.ExportCsv(_results) : "";
@@ -2028,6 +2109,7 @@ namespace ZKAttendanceCleaner
         }
     }
 }
+
 
 
 

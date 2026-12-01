@@ -172,6 +172,28 @@ namespace ZKAttendanceCleaner.Core
             return string.Format("{0:yyyy-MM-dd HH:mm:ss}\t{1}\t工号={2}\t姓名={3}\t{4}\t{5}",
                 Time, Device, EmpId, Name, Result, Message);
         }
+
+        /// <summary>结果类型（中文，界面“类型”列使用）。</summary>
+        public string ResultType
+        {
+            get
+            {
+                switch (Result)
+                {
+                    case CleanResult.Deleted: return "已删除";
+                    case CleanResult.NotOnDevice: return "未找到";
+                    case CleanResult.DeleteFailed: return "失败";
+                    case CleanResult.ConnectFailed: return "设备失败";
+                    default: return "跳过";
+                }
+            }
+        }
+
+        /// <summary>当前删除匹配方式。</summary>
+        public string MatchType
+        {
+            get { return "姓名"; }
+        }
     }
 }
 
