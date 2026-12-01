@@ -57,6 +57,11 @@ namespace ZKAttendanceCleaner
                     e.FormattingApplied = true;
                 }
             };
+            var menu = new ContextMenuStrip();
+            var miAll = new ToolStripMenuItem("全选");
+            miAll.Click += (s, e) => _grid.SelectAll();
+            menu.Items.Add(miAll);
+            _grid.ContextMenuStrip = menu;
 
             Controls.Add(_grid);
             Controls.Add(top);

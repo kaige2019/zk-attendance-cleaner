@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -23,6 +23,7 @@ namespace ZKAttendanceCleaner
         private CancellationTokenSource _scanCts;
         private int _scanTotal;
         private bool _busy;
+        private bool _loadingStaff;
 
         // 设备页
         private DataGridView dgvDevices;
@@ -41,6 +42,7 @@ namespace ZKAttendanceCleaner
         // 数据源页
         private TextBox txtDbServer, txtDbName, txtDbUser, txtDbPwd, txtExcelPath;
         private Label lblDbState;
+        private Label lblStaffCount;
         private DataGridView dgvStaff;
         private Button btnTestDb, btnLoadDb, btnBrowseExcel, btnLoadExcel, btnSaveSource;
 
@@ -52,6 +54,7 @@ namespace ZKAttendanceCleaner
         private DataGridView dgvResult;
         private TextBox txtResultSearch;
         private ComboBox cmbResultType;
+        private ComboBox cmbResultDevice;
         private ProgressBar progressRun;
         private Label lblRunProgress;
         private Label lblRunHint;
@@ -87,7 +90,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.6";
+            Text = "中控考勤门禁批量管理平台 v2.4.7";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -482,6 +485,15 @@ namespace ZKAttendanceCleaner
             }
             dgvDevices.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             dgvDevices.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) BtnReadInfo_Click(null, null); };
+            dgvDevices.CellEndEdit += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                var col = dgvDevices.Columns[e.ColumnIndex].Name;
+                if (col != "Name" && col != "Ip" && col != "Port" && col != "Remark" && col != "Enabled") return;
+                SaveDevicesSilent();
+                RefreshHeaderStatus();
+                if (cmbMaintDevice != null) FillMaintDevices();
+            };
             dgvDevices.CellFormatting += DgvDevices_CellFormatting;
 
             // 右键菜单：连接 / 读取统计 / 上传人员 / Ping / 人员清单
@@ -509,6 +521,12 @@ namespace ZKAttendanceCleaner
                     MessageBoxButtons.OK, d.State == "已连接" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             };
             deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miPing, miDiag });
+            deviceMenu.Items.Add(new ToolStripSeparator());
+            var miSelectAllDevices = new ToolStripMenuItem("全选设备");
+            miSelectAllDevices.Click += (s, e) => BtnSelectAll_Click(null, null);
+            var miUnselectAllDevices = new ToolStripMenuItem("取消全选设备");
+            miUnselectAllDevices.Click += (s, e) => BtnUnselectAll_Click(null, null);
+            deviceMenu.Items.AddRange(new ToolStripItem[] { miSelectAllDevices, miUnselectAllDevices });
             dgvDevices.ContextMenuStrip = deviceMenu;
             dgvDevices.CellMouseDown += (s, e) =>
             {
@@ -581,7 +599,7 @@ namespace ZKAttendanceCleaner
 
             // ---- 名单预览 ----
             // v2.3.6：说明文字单独占一行，卡片顶部留足 88px，表格从说明下方开始，不再压住表头
-            var listCard = new Card("名单预览") { Dock = DockStyle.Fill, Padding = new Padding(14, 88, 14, 12) };
+            var listCard = new Card("名单预览") { Dock = DockStyle.Fill, Padding = new Padding(14, 110, 14, 12) };
             var tip = new Label
             {
                 Text = "emp 表 state='F' 即离职（F=离职，A/其它=在职）；离职日期取 leave_date / leavedate / 离职日期 列。\r\n" +
@@ -594,6 +612,16 @@ namespace ZKAttendanceCleaner
                 ForeColor = Skin.Muted
             };
             listCard.Controls.Add(tip);
+            lblStaffCount = new Label
+            {
+                Text = "名单人数：0 人（离职 0 人）",
+                AutoSize = false,
+                Width = 500,
+                Height = 20,
+                Location = new Point(16, 84),
+                ForeColor = Skin.Accent
+            };
+            listCard.Controls.Add(lblStaffCount);
 
             dgvStaff = new DataGridView
             {
@@ -616,6 +644,13 @@ namespace ZKAttendanceCleaner
                 col.MinimumWidth = 90;
             }
             dgvStaff.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            var staffMenu = new ContextMenuStrip();
+            var miStaffAll = new ToolStripMenuItem("全选名单");
+            miStaffAll.Click += (s, e) => dgvStaff.SelectAll();
+            var miStaffCopy = new ToolStripMenuItem("复制选中行");
+            miStaffCopy.Click += (s, e) => CopySelectedRows(dgvStaff);
+            staffMenu.Items.AddRange(new ToolStripItem[] { miStaffAll, miStaffCopy });
+            dgvStaff.ContextMenuStrip = staffMenu;
             listCard.Controls.Add(dgvStaff);
 
             root.Controls.Add(dbCard, 0, 0);
@@ -830,14 +865,35 @@ namespace ZKAttendanceCleaner
             dgvResult.CellValueChanged += DgvResult_CellValueChanged;
             dgvResult.CellBeginEdit += DgvResult_CellBeginEdit;
             dgvResult.ColumnHeaderMouseClick += DgvResult_ColumnHeaderMouseClick;
+            var resultMenu = new ContextMenuStrip();
+            var miResultSelectAll = new ToolStripMenuItem("全选待删");
+            miResultSelectAll.Click += (s, e) => ToggleAllPending();
+            var miResultSelectRows = new ToolStripMenuItem("全选当前行");
+            miResultSelectRows.Click += (s, e) => dgvResult.SelectAll();
+            resultMenu.Items.AddRange(new ToolStripItem[] { miResultSelectAll, miResultSelectRows });
+            resultMenu.Opening += (s, e) =>
+            {
+                int pending = _results.Count(x => x.IsPending);
+                miResultSelectAll.Text = (pending > 0 && _results.Count(x => x.IsPending && x.Selected) == pending)
+                    ? "取消全选待删" : "全选待删";
+                miResultSelectAll.Enabled = pending > 0;
+            };
+            dgvResult.ContextMenuStrip = resultMenu;
 
             // 查找 / 类型筛选 / 完成进度
             var filterBar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, WrapContents = false, Padding = new Padding(0, 2, 0, 4) };
             filterBar.Controls.Add(new Label { Text = "查找", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 8, 6, 0) });
-            txtResultSearch = new TextBox { Width = 210, Margin = new Padding(0, 4, 10, 0) };
+            txtResultSearch = new TextBox { Width = 150, Margin = new Padding(0, 4, 10, 0) };
             txtResultSearch.TextChanged += (s, e) => RefreshResultView();
             filterBar.Controls.Add(txtResultSearch);
-            cmbResultType = new ComboBox { Width = 120, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 12, 0) };
+            filterBar.Controls.Add(new Label { Text = "设备", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 8, 6, 0) });
+            cmbResultDevice = new ComboBox { Width = 170, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 10, 0) };
+            cmbResultDevice.DropDown += (s, e) => FillResultDevices();
+            cmbResultDevice.SelectedIndexChanged += (s, e) => RefreshResultView();
+            filterBar.Controls.Add(cmbResultDevice);
+            cmbResultDevice.Items.Add("全部设备");
+            cmbResultDevice.SelectedIndex = 0;
+            cmbResultType = new ComboBox { Width = 100, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 10, 0) };
             cmbResultType.Items.AddRange(new object[] { "全部类型", "待删除", "已删除", "未找到", "跳过", "失败", "设备失败" });
             cmbResultType.SelectedIndex = 0;
             cmbResultType.SelectedIndexChanged += (s, e) => RefreshResultView();
@@ -849,7 +905,7 @@ namespace ZKAttendanceCleaner
             lblSelection = new Label { Text = "已选 0 / 待删 0", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 7, 8, 0) };
             filterBar.Controls.Add(lblSelection);
             filterBar.Controls.Add(new Label { Text = "完成进度", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(8, 8, 6, 0) });
-            progressRun = new ProgressBar { Width = 160, Height = 16, Margin = new Padding(0, 6, 8, 0), Style = ProgressBarStyle.Continuous };
+            progressRun = new ProgressBar { Width = 120, Height = 16, Margin = new Padding(0, 6, 8, 0), Style = ProgressBarStyle.Continuous };
             filterBar.Controls.Add(progressRun);
             lblRunProgress = new Label { Text = "尚未执行", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 7, 0, 0) };
             filterBar.Controls.Add(lblRunProgress);
@@ -867,6 +923,8 @@ namespace ZKAttendanceCleaner
         private bool PassesResultFilter(CleanLogItem it)
         {
             if (it == null) return false;
+            string dev = cmbResultDevice == null ? "全部设备" : Convert.ToString(cmbResultDevice.SelectedItem ?? "全部设备");
+            if (!string.IsNullOrEmpty(dev) && dev != "全部设备" && it.Device != dev) return false;
             string type = cmbResultType == null ? "全部类型" : Convert.ToString(cmbResultType.SelectedItem ?? "全部类型");
             if (!string.IsNullOrEmpty(type) && type != "全部类型" && it.ResultType != type) return false;
             string key = txtResultSearch == null ? "" : txtResultSearch.Text.Trim();
@@ -875,6 +933,20 @@ namespace ZKAttendanceCleaner
                 || (it.EmpId ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
                 || (it.Name ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
                 || (it.Message ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private void FillResultDevices()
+        {
+            if (cmbResultDevice == null) return;
+            string current = Convert.ToString(cmbResultDevice.SelectedItem ?? "全部设备");
+            var devices = _results.Select(x => x.Device).Where(x => !string.IsNullOrEmpty(x)).Distinct().OrderBy(x => x).ToList();
+            cmbResultDevice.BeginUpdate();
+            cmbResultDevice.Items.Clear();
+            cmbResultDevice.Items.Add("全部设备");
+            foreach (var d in devices) cmbResultDevice.Items.Add(d);
+            cmbResultDevice.EndUpdate();
+            int idx = cmbResultDevice.Items.IndexOf(current);
+            cmbResultDevice.SelectedIndex = idx >= 0 ? idx : 0;
         }
 
         private void RefreshResultView()
@@ -975,6 +1047,7 @@ namespace ZKAttendanceCleaner
 
             if (cmbResultType != null) cmbResultType.SelectedIndex = 0;
             if (txtResultSearch != null) txtResultSearch.Clear();
+            FillResultDevices();
             RefreshResultView();
             UpdatePendingUi();
             if (_pendingPlan.Count > 0)
@@ -1002,6 +1075,20 @@ namespace ZKAttendanceCleaner
             }
         }
 
+        private static void CopySelectedRows(DataGridView grid)
+        {
+            if (grid == null || grid.SelectedRows.Count == 0) return;
+            var sb = new StringBuilder();
+            foreach (DataGridViewRow row in grid.SelectedRows)
+            {
+                var vals = new List<string>();
+                foreach (DataGridViewCell cell in row.Cells)
+                    vals.Add(Convert.ToString(cell.FormattedValue ?? cell.Value));
+                sb.AppendLine(string.Join("\t", vals));
+            }
+            if (sb.Length > 0) Clipboard.SetText(sb.ToString());
+        }
+
         private TabPage BuildMaintenancePage()
         {
             var page = new TabPage("设备维护");
@@ -1020,7 +1107,7 @@ namespace ZKAttendanceCleaner
 
             var deviceRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
             deviceRow.Controls.Add(new Label { Text = "目标设备", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(2, 8, 10, 0) });
-            cmbMaintDevice = new ComboBox { Width = 400, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 10, 0) };
+            cmbMaintDevice = new ComboBox { Width = 520, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 10, 0) };
             cmbMaintDevice.DropDown += (s, e) => FillMaintDevices();
             deviceRow.Controls.Add(cmbMaintDevice);
             btnMaintUsers = MakeButton("查看人员清单", 122, (s, e) =>
@@ -1074,11 +1161,12 @@ namespace ZKAttendanceCleaner
 
         private void FillMaintDevices()
         {
-            var current = cmbMaintDevice.SelectedItem as string;
+            int currentIndex = cmbMaintDevice.SelectedIndex;
             cmbMaintDevice.Items.Clear();
-            foreach (var d in _devices) cmbMaintDevice.Items.Add(d.Display);
-            if (current != null && cmbMaintDevice.Items.Contains(current)) cmbMaintDevice.SelectedItem = current;
-            else if (cmbMaintDevice.Items.Count > 0) cmbMaintDevice.SelectedIndex = 0;
+            foreach (var d in _devices)
+                cmbMaintDevice.Items.Add(d.Display + "  [" + (string.IsNullOrEmpty(d.State) ? "未连接" : d.State) + "]");
+            if (_devices.Count == 0) return;
+            cmbMaintDevice.SelectedIndex = (currentIndex >= 0 && currentIndex < _devices.Count) ? currentIndex : 0;
         }
 
         private Device SelectedMaintDevice()
@@ -2481,8 +2569,12 @@ namespace ZKAttendanceCleaner
 
         private void LoadStaff(Func<List<Staff>> loader)
         {
-            if (_busy) return;
-            _busy = true;
+            if (_loadingStaff) return;
+            _loadingStaff = true;
+            lblDbState.Text = "正在读取…";
+            lblDbState.ForeColor = Skin.Muted;
+            if (btnLoadDb != null) btnLoadDb.Enabled = false;
+            if (btnLoadExcel != null) btnLoadExcel.Enabled = false;
             Task.Run(() =>
             {
                 try
@@ -2492,6 +2584,10 @@ namespace ZKAttendanceCleaner
                     {
                         _staff = list;
                         dgvStaff.DataSource = new BindingSource { DataSource = _staff };
+                        dgvStaff.Refresh();
+                        if (lblStaffCount != null)
+                            lblStaffCount.Text = "名单人数：" + list.Count + " 人（离职 " +
+                                list.Count(x => string.Equals(x.State, "F", StringComparison.OrdinalIgnoreCase)) + " 人）";
                         lblDbState.Text = "已载入 " + list.Count + " 人";
                         lblDbState.ForeColor = Color.ForestGreen;
                     });
@@ -2502,7 +2598,12 @@ namespace ZKAttendanceCleaner
                 }
                 finally
                 {
-                    _busy = false;
+                    SafeInvoke(() =>
+                    {
+                        _loadingStaff = false;
+                        if (btnLoadDb != null) btnLoadDb.Enabled = true;
+                        if (btnLoadExcel != null) btnLoadExcel.Enabled = true;
+                    });
                 }
             });
         }

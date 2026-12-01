@@ -153,6 +153,11 @@ namespace ZKAttendanceCleaner
             }
             gridPending.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             Skin.StyleGrid(gridPending);
+            var pendingMenu = new ContextMenuStrip();
+            var miPendingAll = new ToolStripMenuItem("全选");
+            miPendingAll.Click += (s, e) => gridPending.SelectAll();
+            pendingMenu.Items.Add(miPendingAll);
+            gridPending.ContextMenuStrip = pendingMenu;
             gridPending.DataSource = _pending;
             listCard.Controls.Add(gridPending);
 

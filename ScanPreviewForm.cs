@@ -14,7 +14,14 @@ namespace ZKAttendanceCleaner
     public class ScanPreviewForm : Form
     {
         private readonly List<CleanPlanItem> _items;
+        private readonly List<CleanPlanItem> _view = new List<CleanPlanItem>();
         private readonly DataGridView _grid;
+        private BindingSource _source;
+        private ComboBox _cmbDevice;
+        private TextBox _txtSearch;
+        private Label _lblFilterInfo;
+        private bool _loadingFilter;
+        private bool _bulkUpdating;
         private Button _btnConfirm;
         private Button _btnSelectAll;
         private Label _lblCount;
@@ -25,6 +32,7 @@ namespace ZKAttendanceCleaner
         public ScanPreviewForm(List<CleanPlanItem> items, string summary)
         {
             _items = items ?? new List<CleanPlanItem>();
+            _view.AddRange(_items);
             Text = "待删除人员清单 - 共 " + _items.Count + " 条";
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1020, 600);
@@ -77,14 +85,14 @@ namespace ZKAttendanceCleaner
                 TrueValue = true
             };
             _grid.Columns.Add(colSel);
-            Add("Device", "设备", 190);
-            Add("Ip", "IP", 104);
+            Add("Device", "设备", 230);
+            Add("Ip", "IP", 100);
             Add("EmpId", "工号", 82);
             Add("StaffName", "名单姓名", 92);
             Add("CardNo", "卡号", 92);
             Add("DeviceUserName", "设备内姓名", 98);
             Add("Enroll", "登记号", 82);
-            Add("Status", "预检结论", 220);
+            Add("Status", "预检结论", 200);
             foreach (DataGridViewColumn col in _grid.Columns)
             {
                 col.FillWeight = Math.Max(70, col.Width);
@@ -92,7 +100,8 @@ namespace ZKAttendanceCleaner
             }
             _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             Skin.StyleGrid(_grid);
-            _grid.DataSource = new BindingSource { DataSource = _items };
+            _source = new BindingSource { DataSource = _view };
+            _grid.DataSource = _source;
 
             var bottom = new Panel { Dock = DockStyle.Bottom, Height = 76, BackColor = Skin.Surface, Padding = new Padding(16, 8, 16, 8) };
 
@@ -111,7 +120,7 @@ namespace ZKAttendanceCleaner
             _btnConfirm.Click += (s, e) => ConfirmSelection();
             _btnSelectAll = new FlatButton("全选待删除", false) { Width = 108, Height = 34, Margin = new Padding(8, 0, 0, 0) };
             _btnSelectAll.Click += (s, e) => ToggleSelectAll();
-            var btnExport = new FlatButton("导出 CSV", false) { Width = 96, Height = 34, Margin = new Padding(8, 0, 0, 0) };
+            var btnExport = new FlatButton("导出当前筛选", false) { Width = 112, Height = 34, Margin = new Padding(8, 0, 0, 0) };
             btnExport.Click += (s, e) => ExportCsv();
             buttonBar.Controls.Add(btnClose);
             buttonBar.Controls.Add(btnExport);
@@ -139,11 +148,33 @@ namespace ZKAttendanceCleaner
             bottom.Controls.Add(left);
             bottom.Controls.Add(buttonBar);
 
+            var filterBar = new Panel { Dock = DockStyle.Top, Height = 46, BackColor = Skin.Surface, Padding = new Padding(8, 8, 8, 4) };
+            var filterFlow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, AutoScroll = false };
+            filterFlow.Controls.Add(new Label { Text = "设备分类", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(2, 8, 8, 0) });
+            _cmbDevice = new ComboBox { Width = 300, DropDownStyle = ComboBoxStyle.DropDownList, Margin = new Padding(0, 4, 18, 0) };
+            _cmbDevice.Items.Add("全部设备");
+            _cmbDevice.SelectedIndex = 0;
+            _cmbDevice.DropDown += (s, e) => FillDeviceFilter();
+            _cmbDevice.SelectedIndexChanged += (s, e) => { if (!_loadingFilter) ApplyFilter(); };
+            filterFlow.Controls.Add(_cmbDevice);
+            filterFlow.Controls.Add(new Label { Text = "查找", AutoSize = true, ForeColor = Skin.Muted, Margin = new Padding(0, 8, 8, 0) });
+            _txtSearch = new TextBox { Width = 220, Margin = new Padding(0, 4, 14, 0) };
+            _txtSearch.TextChanged += (s, e) => ApplyFilter();
+            filterFlow.Controls.Add(_txtSearch);
+            _lblFilterInfo = new Label { Text = "", AutoSize = true, ForeColor = Skin.Accent, Margin = new Padding(0, 9, 0, 0) };
+            filterFlow.Controls.Add(_lblFilterInfo);
+            filterBar.Controls.Add(filterFlow);
+
             var card = new Card("") { Dock = DockStyle.Fill, Padding = new Padding(12, 10, 12, 10) };
             card.Controls.Add(_grid);
 
             var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12) };
-            body.Controls.Add(card);
+            var bodyLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(0) };
+            bodyLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            bodyLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bodyLayout.Controls.Add(filterBar, 0, 0);
+            bodyLayout.Controls.Add(card, 0, 1);
+            body.Controls.Add(bodyLayout);
 
             Controls.Add(body);
             Controls.Add(bottom);
@@ -181,6 +212,7 @@ namespace ZKAttendanceCleaner
             _grid.CellValueChanged += (s, e) =>
             {
                 if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                if (_bulkUpdating) return;
                 if (_grid.Columns[e.ColumnIndex].Name == "Sel") UpdateButtons();
             };
             _grid.CellBeginEdit += (s, e) =>
@@ -201,6 +233,29 @@ namespace ZKAttendanceCleaner
                 UpdateButtons();
             };
 
+            var menu = new ContextMenuStrip();
+            var miSelectCurrent = new ToolStripMenuItem("全选当前筛选");
+            miSelectCurrent.Click += (s, e) => SelectCurrent(true);
+            var miUnselectCurrent = new ToolStripMenuItem("取消全选当前筛选");
+            miUnselectCurrent.Click += (s, e) => SelectCurrent(false);
+            var miSelectAll = new ToolStripMenuItem("全选全部清单");
+            miSelectAll.Click += (s, e) => SelectAll(true);
+            var miUnselectAll = new ToolStripMenuItem("取消全选全部清单");
+            miUnselectAll.Click += (s, e) => SelectAll(false);
+            menu.Items.AddRange(new ToolStripItem[]
+            {
+                miSelectCurrent, miUnselectCurrent, new ToolStripSeparator(), miSelectAll, miUnselectAll
+            });
+            _grid.ContextMenuStrip = menu;
+            _grid.CellToolTipTextNeeded += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex < 0) return;
+                if (_grid.Columns[e.ColumnIndex].Name != "Device") return;
+                var item = _grid.Rows[e.RowIndex].DataBoundItem as CleanPlanItem;
+                if (item != null) e.ToolTipText = item.Device + "（" + item.Ip + "）";
+            };
+
+            FillDeviceFilter();
             UpdateButtons();
         }
 
@@ -224,36 +279,115 @@ namespace ZKAttendanceCleaner
             return n;
         }
 
+        private int VisibleWillCount()
+        {
+            return _view.Count(x => x.WillDelete);
+        }
+
+        private int VisibleSelectedCount()
+        {
+            return _view.Count(x => x.WillDelete && x.Selected);
+        }
+
+        private void FillDeviceFilter()
+        {
+            if (_cmbDevice == null) return;
+            string current = Convert.ToString(_cmbDevice.SelectedItem ?? "全部设备");
+            var devices = _items.Select(x => x.Device ?? "").Where(x => x.Length > 0).Distinct().OrderBy(x => x).ToList();
+            _loadingFilter = true;
+            _cmbDevice.BeginUpdate();
+            _cmbDevice.Items.Clear();
+            _cmbDevice.Items.Add("全部设备");
+            foreach (var d in devices) _cmbDevice.Items.Add(d);
+            _cmbDevice.EndUpdate();
+            int idx = _cmbDevice.Items.IndexOf(current);
+            _cmbDevice.SelectedIndex = idx >= 0 ? idx : 0;
+            _loadingFilter = false;
+        }
+
+        private void ApplyFilter()
+        {
+            if (_source == null) return;
+            string device = _cmbDevice == null ? "全部设备" : Convert.ToString(_cmbDevice.SelectedItem ?? "全部设备");
+            string key = _txtSearch == null ? "" : _txtSearch.Text.Trim();
+            var list = _items.Where(it =>
+            {
+                if (!string.IsNullOrEmpty(device) && device != "全部设备" && it.Device != device) return false;
+                if (key.Length == 0) return true;
+                return (it.Device ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.Ip ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.EmpId ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.StaffName ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.CardNo ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.DeviceUserName ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.Enroll ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (it.Status ?? "").IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0;
+            }).ToList();
+            _view.Clear();
+            _view.AddRange(list);
+            _source.ResetBindings(false);
+            UpdateButtons();
+        }
+
         private void UpdateButtons()
         {
             int n = SelectedCount();
+            int willDelete = _items.Count(i => i.WillDelete);
+            int visibleWill = VisibleWillCount();
+            int visibleSelected = VisibleSelectedCount();
             if (_btnConfirm != null)
             {
                 _btnConfirm.Text = "确认选择 (" + n + ")";
                 _btnConfirm.Enabled = n > 0;
             }
-            int willDelete = _items.Count(i => i.WillDelete);
             if (_lblCount != null)
-                _lblCount.Text = "待删除清单 " + willDelete + " 条，已勾选 " + n + " 条";
+                _lblCount.Text = "显示 " + _view.Count + " / 共 " + _items.Count + " 条 · 待删除 " + willDelete + " 条 · 已勾选 " + n + " 条";
+            if (_lblFilterInfo != null)
+                _lblFilterInfo.Text = "当前筛选 " + _view.Count + " 条";
             if (_btnSelectAll != null)
             {
-                bool all = willDelete > 0 && n == willDelete;
-                _btnSelectAll.Text = all ? "取消全选" : "全选待删除";
-                _btnSelectAll.Enabled = willDelete > 0;
+                bool all = visibleWill > 0 && visibleSelected == visibleWill;
+                _btnSelectAll.Text = all ? "取消全选当前" : "全选当前";
+                _btnSelectAll.Enabled = visibleWill > 0;
             }
+        }
+
+        private void RefreshCheckCells()
+        {
+            _bulkUpdating = true;
+            try
+            {
+                foreach (DataGridViewRow row in _grid.Rows)
+                {
+                    var item = row.DataBoundItem as CleanPlanItem;
+                    if (item != null) row.Cells["Sel"].Value = item.Selected;
+                }
+            }
+            finally { _bulkUpdating = false; }
+            _grid.Invalidate();
+        }
+
+        private void SelectCurrent(bool select)
+        {
+            foreach (var it in _view)
+                if (it.WillDelete) it.Selected = select;
+            RefreshCheckCells();
+            UpdateButtons();
+        }
+
+        private void SelectAll(bool select)
+        {
+            foreach (var it in _items)
+                if (it.WillDelete) it.Selected = select;
+            RefreshCheckCells();
+            UpdateButtons();
         }
 
         private void ToggleSelectAll()
         {
-            bool all = SelectedCount() == _items.Count(i => i.WillDelete);
-            foreach (var it in _items)
-                if (it.WillDelete) it.Selected = !all;
-            foreach (DataGridViewRow row in _grid.Rows)
-            {
-                var item = row.DataBoundItem as CleanPlanItem;
-                if (item != null) row.Cells["Sel"].Value = item.Selected;
-            }
-            UpdateButtons();
+            int visibleWill = VisibleWillCount();
+            bool all = visibleWill > 0 && VisibleSelectedCount() == visibleWill;
+            SelectCurrent(!all);
         }
 
         private void ConfirmSelection()
@@ -278,7 +412,7 @@ namespace ZKAttendanceCleaner
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var sb = new StringBuilder();
                 sb.AppendLine("设备,IP,工号,名单姓名,卡号,设备内姓名,登记号,预检结论");
-                foreach (var it in _items)
+                foreach (var it in _view)
                 {
                     sb.AppendLine(string.Join(",", Csv(it.Device), Csv(it.Ip), Csv(it.EmpId), Csv(it.StaffName),
                         Csv(it.CardNo), Csv(it.DeviceUserName), Csv(it.Enroll), Csv(it.Status)));
