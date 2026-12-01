@@ -17,6 +17,9 @@ namespace ZKAttendanceCleaner.Core
 
         public string ExcelPath { get; set; } = "";
 
+        /// <summary>程序启动后是否自动连接全部启用设备，默认开启。</summary>
+        public bool AutoConnectOnStartup { get; set; } = true;
+
         public bool AutoDeleteEnabled { get; set; } = true;
         /// <summary>每天自动执行的时间，默认 19:00（先同步设备时间，再删除离职人员）。</summary>
         public string AutoDeleteTime { get; set; } = "19:00";

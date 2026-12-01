@@ -77,12 +77,13 @@ namespace ZKAttendanceCleaner
         private bool _checkingUpdate;
         private TabControl tabMain;
         private Image _brandLogo;
+        private ToggleSwitch _toggleAutoConnect;
 
         public MainForm()
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.4.1";
+            Text = "中控考勤门禁批量管理平台 v2.4.2";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -99,7 +100,8 @@ namespace ZKAttendanceCleaner
             Shown += (s, e) =>
             {
                 TestDatabaseConnection(true);
-                AutoConnectDevicesOnStartup();
+                if (_settings.AutoConnectOnStartup) AutoConnectDevicesOnStartup();
+                else RefreshHeaderStatus();
             };
 
             // 调试用：ZK_START_TAB=1..6 时启动直接定位到对应页
@@ -252,16 +254,18 @@ namespace ZKAttendanceCleaner
             tabs.TabPages.Add(BuildMaintenancePage());
             tabs.TabPages.Add(BuildLogPage());
             tabs.TabPages.Add(BuildUpdatePage());
+            tabs.TabPages.Add(BuildSettingsPage());
 
             _nav = new NavButton[tabs.TabCount];
-            string[] names = { "设备管理", "数据源", "人员上传", "定时与执行", "设备维护", "运行日志", "在线升级" };
+            string[] names = { "设备管理", "数据源", "人员上传", "定时与执行", "设备维护", "设置" };
+            int[] navPages = { 0, 1, 2, 3, 4, 7 };
             // Dock Top 后加的先置顶，倒序添加保证顺序
             for (int i = names.Length - 1; i >= 0; i--)
             {
-                int index = i;
+                int index = navPages[i];
                 var btn = new NavButton(names[i]);
                 btn.Click += (s, e) => ShowPage(index);
-                _nav[i] = btn;
+                _nav[index] = btn;
                 side.Controls.Add(btn);
             }
             side.Controls.Add(sideTitle);
@@ -335,9 +339,12 @@ namespace ZKAttendanceCleaner
             if (tabMain == null || index < 0 || index >= tabMain.TabCount) return;
             tabMain.SelectedIndex = index;
             for (int i = 0; i < _nav.Length; i++)
-                if (_nav[i] != null) _nav[i].Selected = (i == index);
+                if (_nav[i] != null) _nav[i].Selected = (i == index || (i == 7 && index >= 5));
             if (index == 2) ShowHeaderStatus("人员上传：把名单或自定义人员写入设备");
             else if (index == 3) ShowHeaderStatus("定时与执行：每日 19:00 校时 + 删离职");
+            else if (index == 5) ShowHeaderStatus("运行日志：连接、统计、删除与异常诊断记录");
+            else if (index == 6) ShowHeaderStatus("在线升级：检查 GitHub 最新版本");
+            else if (index == 7) ShowHeaderStatus("设置：启动行为、运行日志与在线升级");
             else RefreshHeaderStatus();
         }
 
@@ -1332,6 +1339,140 @@ namespace ZKAttendanceCleaner
             card.Controls.Add(content);
             page.Controls.Add(card);
             return page;
+        }
+
+        private TabPage BuildSettingsPage()
+        {
+            var page = new TabPage("设置");
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(0) };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 158));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var autoCard = new Card("启动设置") { Dock = DockStyle.Fill, Padding = new Padding(18, 46, 18, 14) };
+            var autoGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2 };
+            autoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            autoGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+            autoGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            autoGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var autoTitle = new Label
+            {
+                Text = "启动时自动连接全部启用设备",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = Skin.FontUi(11f, FontStyle.Bold),
+                ForeColor = Skin.Text
+            };
+            var autoHint = new Label
+            {
+                Text = "开启后，程序启动会自动连接所有已启用设备；关闭后只自动测试数据库，设备需手动连接。修改立即保存，下次启动生效。",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.TopLeft,
+                Font = Skin.FontUi(9f),
+                ForeColor = Skin.Muted,
+                Padding = new Padding(0, 2, 8, 0)
+            };
+            _toggleAutoConnect = new ToggleSwitch
+            {
+                Checked = _settings.AutoConnectOnStartup,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Margin = new Padding(0, 2, 0, 0)
+            };
+            _toggleAutoConnect.CheckedChanged += ToggleAutoConnect_CheckedChanged;
+
+            autoGrid.Controls.Add(autoTitle, 0, 0);
+            autoGrid.Controls.Add(_toggleAutoConnect, 1, 0);
+            autoGrid.Controls.Add(autoHint, 0, 1);
+            autoGrid.SetColumnSpan(autoHint, 2);
+            autoCard.Controls.Add(autoGrid);
+            root.Controls.Add(autoCard, 0, 0);
+
+            var menuCard = new Card("设置菜单") { Dock = DockStyle.Fill, Padding = new Padding(18, 46, 18, 16) };
+            var menu = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            menu.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            menu.RowStyles.Add(new RowStyle(SizeType.Absolute, 72));
+            menu.Controls.Add(MakeSettingsLink("运行日志", "查看连接、统计、删除和异常诊断记录", (s, e) => ShowPage(5)), 0, 0);
+            menu.Controls.Add(MakeSettingsLink("在线升级", "检查 GitHub 最新版本并一键升级", (s, e) => ShowPage(6)), 0, 1);
+            menuCard.Controls.Add(menu);
+            root.Controls.Add(menuCard, 0, 2);
+
+            page.Controls.Add(root);
+            return page;
+        }
+
+        private Control MakeSettingsLink(string title, string desc, EventHandler onClick)
+        {
+            var row = new Panel { Dock = DockStyle.Fill, BackColor = Skin.Surface, Cursor = Cursors.Hand, Margin = new Padding(0, 0, 0, 4) };
+            row.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(Skin.Border))
+                    e.Graphics.DrawLine(pen, 2, row.Height - 1, row.Width - 2, row.Height - 1);
+            };
+
+            var inner = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(2, 0, 2, 0) };
+            inner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            inner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 34));
+
+            var texts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            texts.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            texts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var t = new Label
+            {
+                Text = title,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Font = Skin.FontUi(10.5f, FontStyle.Bold),
+                ForeColor = Skin.Text,
+                Cursor = Cursors.Hand
+            };
+            var d = new Label
+            {
+                Text = desc,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.TopLeft,
+                Font = Skin.FontUi(9f),
+                ForeColor = Skin.Muted,
+                Cursor = Cursors.Hand
+            };
+            texts.Controls.Add(t, 0, 0);
+            texts.Controls.Add(d, 0, 1);
+
+            var arrow = new Label
+            {
+                Text = "›",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = Skin.FontUi(16f, FontStyle.Bold),
+                ForeColor = Skin.Accent,
+                Cursor = Cursors.Hand
+            };
+
+            row.Click += onClick;
+            t.Click += onClick;
+            d.Click += onClick;
+            arrow.Click += onClick;
+            inner.Controls.Add(texts, 0, 0);
+            inner.Controls.Add(arrow, 1, 0);
+            row.Controls.Add(inner);
+            return row;
+        }
+
+        private void ToggleAutoConnect_CheckedChanged(object sender, EventArgs e)
+        {
+            if (_settings == null || _toggleAutoConnect == null) return;
+            _settings.AutoConnectOnStartup = _toggleAutoConnect.Checked;
+            try
+            {
+                _settings.Save();
+                ShowHeaderStatus(_toggleAutoConnect.Checked
+                    ? "设置已保存：下次启动自动连接设备"
+                    : "设置已保存：下次启动不自动连接设备");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("保存设置失败：" + ex.Message, "设置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         // ================= 辅助 UI =================

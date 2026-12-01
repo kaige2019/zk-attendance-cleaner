@@ -195,10 +195,62 @@ namespace ZKAttendanceCleaner.Ui
         }
     }
 
+    /// <summary>胶囊开关：开启蓝色，关闭灰色，白色滑块。</summary>
+    public class ToggleSwitch : CheckBox
+    {
+        public ToggleSwitch()
+        {
+            AutoSize = false;
+            Size = new Size(46, 24);
+            Cursor = Cursors.Hand;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            base.OnCheckedChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var track = new Rectangle(1, 3, Width - 3, Height - 7);
+            using (var path = RoundedRect(track, track.Height / 2))
+            using (var brush = new SolidBrush(Checked ? Skin.Accent : Color.FromArgb(203, 213, 225)))
+            {
+                g.FillPath(brush, path);
+                if (Checked)
+                using (var pen = new Pen(Skin.AccentDark))
+                    g.DrawPath(pen, path);
+            }
+
+            int knobSize = Height - 10;
+            int knobX = Checked ? Width - knobSize - 5 : 5;
+            using (var brush = new SolidBrush(Color.White))
+                g.FillEllipse(brush, knobX, 5, knobSize, knobSize);
+            using (var pen = new Pen(Color.FromArgb(210, 218, 230)))
+                g.DrawEllipse(pen, knobX, 5, knobSize, knobSize);
+        }
+
+        private static GraphicsPath RoundedRect(Rectangle r, int radius)
+        {
+            var p = new GraphicsPath();
+            p.AddArc(r.X, r.Y, radius * 2, radius * 2, 180, 90);
+            p.AddArc(r.Right - radius * 2, r.Y, radius * 2, radius * 2, 270, 90);
+            p.AddArc(r.Right - radius * 2, r.Bottom - radius * 2, radius * 2, radius * 2, 0, 90);
+            p.AddArc(r.X, r.Bottom - radius * 2, radius * 2, radius * 2, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
     /// <summary>左侧导航按钮，选中时浅蓝底 + 左侧高亮条。</summary>
     public class NavButton : Button
-    {
-        private bool _selected;
+    {        private bool _selected;
 
         public bool Selected
         {
