@@ -105,7 +105,7 @@ namespace ZKAttendanceCleaner
                 var col = _grid.Columns[e.ColumnIndex].DataPropertyName;
                 if (col != "Status") return;
                 var text = Convert.ToString(e.Value) ?? "";
-                if (text == "将删除") e.CellStyle.ForeColor = Skin.Danger;
+                if (text.StartsWith("将删除")) e.CellStyle.ForeColor = Skin.Danger;
                 else if (text.StartsWith("设备内无")) e.CellStyle.ForeColor = Skin.Muted;
             };
         }
@@ -121,11 +121,11 @@ namespace ZKAttendanceCleaner
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
                 var sb = new StringBuilder();
-                sb.AppendLine("设备,IP,工号,名单姓名,设备内姓名,登记号,预检结论");
+                sb.AppendLine("设备,IP,工号,名单姓名,卡号,设备内姓名,登记号,预检结论");
                 foreach (var it in _items)
                 {
                     sb.AppendLine(string.Join(",", Csv(it.Device), Csv(it.Ip), Csv(it.EmpId), Csv(it.StaffName),
-                        Csv(it.DeviceUserName), Csv(it.Enroll), Csv(it.Status)));
+                        Csv(it.CardNo), Csv(it.DeviceUserName), Csv(it.Enroll), Csv(it.Status)));
                 }
                 File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
                 MessageBox.Show("已导出：" + dlg.FileName, "导出");
