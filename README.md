@@ -59,7 +59,7 @@ dotnet build -c Release
 
 1. 目标机安装 .NET Framework 4.8（Win10 1903+/Win11 自带）。
 2. 注册中控 SDK：把 `中控最新DLL.rar` 解压出的 `AllSDK` 目录中的 `Register_SDK.bat` 以管理员身份运行（或手工 `regsvr32 zkemkeeper.dll`）。
-3. 把 `ZKAttendanceCleaner.exe` + `Interop.zkemkeeper.dll` + `System.Data.SQLite.dll` + `SQLite.Interop.dll` 放同一目录，首次运行会自动生成 `settings.xml`、`devices.xml`、`logs\`、`data\zk-local.db`。
+3. 至少把 `ZKAttendanceCleaner.exe` + `Interop.zkemkeeper.dll` 放同一目录（SQLite 驱动已内嵌进 exe，首次启动自动释放 `System.Data.SQLite.dll` 与 `SQLite.Interop.dll`；发布包也附带这两个文件，便于手动替换），首次运行会自动生成 `settings.xml`、`devices.xml`、`logs\`、`data\zk-local.db`。
 
 ## 定时任务
 
