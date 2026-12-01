@@ -392,11 +392,11 @@ namespace ZKAttendanceCleaner.Core
             var dir = Logger.LogDirectory;
             var file = Path.Combine(dir, "result-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
             var sb = new StringBuilder();
-            sb.AppendLine("时间,设备,工号,姓名,结果,说明");
+            sb.AppendLine("时间,设备,工号,姓名,类型,匹配方式,说明");
             foreach (var i in items)
             {
-                sb.AppendFormat("{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},\"{5}\"\r\n",
-                    i.Time, i.Device, i.EmpId, i.Name, i.Result, i.Message.Replace("\"", "'"));
+                sb.AppendFormat("{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},\"{6}\"\r\n",
+                    i.Time, i.Device, i.EmpId, i.Name, i.ResultType, i.MatchType, i.Message.Replace("\"", "'"));
             }
             File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
             return file;
