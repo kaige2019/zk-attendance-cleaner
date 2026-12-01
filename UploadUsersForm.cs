@@ -146,6 +146,12 @@ namespace ZKAttendanceCleaner
             gridPending.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Password", HeaderText = "密码", Width = 90 });
             gridPending.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "Privilege", HeaderText = "权限", Width = 70 });
             gridPending.Columns.Add(new DataGridViewTextBoxColumn { DataPropertyName = "State", HeaderText = "状态", Width = 90 });
+            foreach (DataGridViewColumn col in gridPending.Columns)
+            {
+                col.FillWeight = Math.Max(60, col.Width);
+                col.MinimumWidth = 70;
+            }
+            gridPending.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             Skin.StyleGrid(gridPending);
             gridPending.DataSource = _pending;
             listCard.Controls.Add(gridPending);

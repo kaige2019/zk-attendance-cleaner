@@ -75,7 +75,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.3.4";
+            Text = "中控考勤门禁批量管理平台 v2.3.5";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -379,7 +379,15 @@ namespace ZKAttendanceCleaner
                 st.Padding = new Padding(4, 0, 4, 0);
                 dgvDevices.Columns[name].DefaultCellStyle.Padding = new Padding(4, 0, 4, 0);
             }
-            dgvDevices.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.None;
+            // v2.3.5：列宽按窗口自适应（Fill + FillWeight 按原设计比例分配），右侧不再留白，也不出现横向滚动条
+            foreach (DataGridViewColumn col in dgvDevices.Columns)
+            {
+                col.FillWeight = Math.Max(40, col.Width); // Fill 模式下 Width 会被均分，必须用 FillWeight 控制比例
+                bool numeric = col.Name == "Port" || col.Name == "UserCountText" || col.Name == "FingerCountText"
+                    || col.Name == "FaceCountText" || col.Name == "AdminCountText" || col.Name == "Enabled";
+                col.MinimumWidth = numeric ? 46 : 62;
+            }
+            dgvDevices.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             dgvDevices.CellDoubleClick += (s, e) => { if (e.RowIndex >= 0) BtnReadInfo_Click(null, null); };
             dgvDevices.CellFormatting += DgvDevices_CellFormatting;
 
@@ -439,13 +447,17 @@ namespace ZKAttendanceCleaner
             excelCard.Controls.Add(btnLoadExcel);
 
             // ---- 名单预览 ----
-            var listCard = new Card("名单预览") { Dock = DockStyle.Fill, Padding = new Padding(14, 62, 14, 12) };
+            // v2.3.5：说明文字单独占一行，卡片顶部留足 88px，表格从说明下方开始，不再压住表头
+            var listCard = new Card("名单预览") { Dock = DockStyle.Fill, Padding = new Padding(14, 88, 14, 12) };
             var tip = new Label
             {
-                Text = "emp 表 state='F' 即离职（F=离职，A/其它=在职）；离职日期取 leave_date / leavedate / 离职日期 列；默认用“工号”当设备登记号，按卡号登记时在“定时与执行”取消勾选。",
+                Text = "emp 表 state='F' 即离职（F=离职，A/其它=在职）；离职日期取 leave_date / leavedate / 离职日期 列。\r\n" +
+                       "删除时同时核对“姓名 + 卡号”，两者都一致才删；卡号为空时退回工号比对，姓名仍必须一致。",
                 AutoSize = false,
-                Size = new Size(930, 38),
-                Location = new Point(16, 38),
+                Height = 46,
+                Width = 900,
+                Location = new Point(16, 36),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 ForeColor = Skin.Muted
             };
             listCard.Controls.Add(tip);
@@ -465,6 +477,11 @@ namespace ZKAttendanceCleaner
             AddTextColumn(dgvStaff, "State", "状态(F=离职)", 120);
             AddTextColumn(dgvStaff, "LeaveDate", "离职日期", 140);
             dgvStaff.DataSource = new BindingSource { DataSource = _staff };
+            foreach (DataGridViewColumn col in dgvStaff.Columns)
+            {
+                col.FillWeight = Math.Max(60, col.Width);
+                col.MinimumWidth = 90;
+            }
             dgvStaff.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             listCard.Controls.Add(dgvStaff);
 
@@ -585,7 +602,7 @@ namespace ZKAttendanceCleaner
             opt.Controls.Add(lblTaskState);
             chkSyncTime = new CheckBox { Text = "执行前同步设备时间", AutoSize = true, Location = new Point(560, 48) };
             opt.Controls.Add(chkSyncTime);
-            chkByEnroll = new CheckBox { Text = "按工号删除（工号 = 设备登记号）", AutoSize = true, Location = new Point(18, 78) };
+            chkByEnroll = new CheckBox { Text = "删除匹配：姓名 + 卡号 双条件一致才删", AutoSize = true, Location = new Point(18, 78), Checked = true, Enabled = false };
             opt.Controls.Add(chkByEnroll);
 
             opt.Controls.Add(new Label { Text = "方式", AutoSize = true, Location = new Point(400, 82), ForeColor = Skin.Muted });
@@ -652,6 +669,11 @@ namespace ZKAttendanceCleaner
             AddTextColumn(dgvResult, "Name", "姓名", 100);
             AddTextColumn(dgvResult, "Result", "结果", 100);
             AddTextColumn(dgvResult, "Message", "说明", 300);
+            foreach (DataGridViewColumn col in dgvResult.Columns)
+            {
+                col.FillWeight = Math.Max(80, col.Width);
+                col.MinimumWidth = 80;
+            }
             dgvResult.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             resultCard.Controls.Add(dgvResult);
 

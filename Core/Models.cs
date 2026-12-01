@@ -142,6 +142,7 @@ namespace ZKAttendanceCleaner.Core
         public string Ip { get; set; } = "";
         public string EmpId { get; set; } = "";
         public string StaffName { get; set; } = "";
+        public string CardNo { get; set; } = "";
         public string DeviceUserName { get; set; } = "";
         public string Enroll { get; set; } = "";
         public string Status { get; set; } = "";

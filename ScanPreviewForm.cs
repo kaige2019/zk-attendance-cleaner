@@ -56,13 +56,20 @@ namespace ZKAttendanceCleaner
                 MultiSelect = true,
                 RowHeadersVisible = false
             };
-            Add("Device", "设备", 220);
-            Add("Ip", "IP", 110);
-            Add("EmpId", "工号", 90);
-            Add("StaffName", "名单姓名", 100);
-            Add("DeviceUserName", "设备内姓名", 110);
-            Add("Enroll", "登记号", 90);
-            Add("Status", "预检结论", 150);
+            Add("Device", "设备", 200);
+            Add("Ip", "IP", 108);
+            Add("EmpId", "工号", 84);
+            Add("StaffName", "名单姓名", 96);
+            Add("CardNo", "卡号", 100);
+            Add("DeviceUserName", "设备内姓名", 100);
+            Add("Enroll", "登记号", 84);
+            Add("Status", "预检结论", 260);
+            foreach (DataGridViewColumn col in _grid.Columns)
+            {
+                col.FillWeight = Math.Max(70, col.Width);
+                col.MinimumWidth = 70;
+            }
+            _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
             Skin.StyleGrid(_grid);
             _grid.DataSource = _items;
 
