@@ -81,7 +81,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.3.9";
+            Text = "中控考勤门禁批量管理平台 v2.4.0";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
             MinimumSize = new Size(1080, 680);
@@ -1666,7 +1666,7 @@ namespace ZKAttendanceCleaner
             {
                 foreach (var dev in list)
                 {
-                    if (!RunStaBounded(120, () =>
+                    if (!RunStaBounded(20, () =>
                     {
                         ZkDevice zk = null;
                         try
@@ -1706,7 +1706,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => { dev.State = "连接+统计超时（120s）"; dev.LastError = "连接+统计超时：120 秒内未完成，请查看设备网络或改用右键单独重试。"; });
+                        SafeInvoke(() => { dev.State = "连接+统计超时（20s）"; dev.LastError = "连接+统计超时：20 秒内未完成，请查看设备网络或改用右键单独重试。"; });
                     }
                     done++;
                     int d = done;
@@ -1746,7 +1746,7 @@ namespace ZKAttendanceCleaner
                 foreach (var dev in list)
                 {
                     SafeInvoke(() => { dev.State = "连接中…"; RefreshHeaderStatus(); });
-                    if (!RunStaBounded(20, () =>
+                    if (!RunStaBounded(8, () =>
                     {
                         ZkDevice zk = null;
                         try
@@ -1784,7 +1784,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => { dev.State = "连接超时（20s）"; dev.LastError = "连接超时：20 秒内未返回，请检查 IP/端口/网络。"; RefreshHeaderStatus(); });
+                        SafeInvoke(() => { dev.State = "连接超时（8s）"; dev.LastError = "连接超时：8 秒内未返回，请检查 IP/端口/网络。"; RefreshHeaderStatus(); });
                     }
                     done++;
                     int d = done;
@@ -1826,7 +1826,7 @@ namespace ZKAttendanceCleaner
             {
                 foreach (var dev in list)
                 {
-                    if (!RunStaBounded(120, () =>
+                    if (!RunStaBounded(20, () =>
                     {
                         ZkDevice zk = null;
                         try
@@ -1866,7 +1866,7 @@ namespace ZKAttendanceCleaner
                         return 0;
                     }))
                     {
-                        SafeInvoke(() => { dev.State = "统计超时（120s）"; dev.LastError = "统计超时：120 秒内未完成，设备可能繁忙或网络不稳定。"; });
+                        SafeInvoke(() => { dev.State = "统计超时（20s）"; dev.LastError = "统计超时：20 秒内未完成，设备可能繁忙或网络不稳定。"; });
                     }
                     done++;
                     int d = done;
@@ -2006,7 +2006,7 @@ namespace ZKAttendanceCleaner
             Task.Run(() =>
             {
                 string failure = null;
-                bool completed = RunStaBounded(20, () =>
+                bool completed = RunStaBounded(12, () =>
                 {
                     ZkDevice zk = null;
                     try
@@ -2048,7 +2048,7 @@ namespace ZKAttendanceCleaner
                 });
                 SafeInvoke(() =>
                 {
-                    if (!completed) { dev.State = "连接超时（20s）"; dev.LastError = "连接超时：20 秒内未返回，请检查 IP/端口/网络。"; }
+                    if (!completed) { dev.State = "连接超时（12s）"; dev.LastError = "连接超时：12 秒内未返回，请检查 IP/端口/网络。"; }
                     _busy = false;
                     RefreshHeaderStatus();
                     dgvDevices.Refresh();
@@ -2117,7 +2117,7 @@ namespace ZKAttendanceCleaner
                 });
                 SafeInvoke(() =>
                 {
-                    if (!completed) { dev.State = "统计超时（120s）"; dev.LastError = "读取统计超时：120 秒内未完成，设备可能繁忙或网络不稳定。"; }
+                    if (!completed) { dev.State = "统计超时（20s）"; dev.LastError = "读取统计超时：20 秒内未完成，设备可能繁忙或网络不稳定。"; }
                     _busy = false;
                     RefreshHeaderStatus();
                     dgvDevices.Refresh();
