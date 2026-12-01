@@ -138,12 +138,13 @@ namespace ZKAttendanceCleaner
             var listRoot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             listRoot.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             listRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1 };
+            var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 1 };
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 74));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             lblCount = new Label { Text = "0 人", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Skin.Accent, Font = Skin.FontUi(9.5f, FontStyle.Bold) };
             toolbar.Controls.Add(lblCount, 0, 0);
@@ -159,6 +160,9 @@ namespace ZKAttendanceCleaner
             var btnMissing = new FlatButton("仅选设备缺失") { Dock = DockStyle.Fill, Height = 28, Margin = new Padding(0, 2, 6, 2) };
             btnMissing.Click += (s, e) => SelectMissing();
             toolbar.Controls.Add(btnMissing, 4, 0);
+            var btnPreview = new FlatButton("上传预演") { Dock = DockStyle.Fill, Height = 28, Margin = new Padding(0, 2, 6, 2) };
+            btnPreview.Click += (s, e) => PreviewUpload();
+            toolbar.Controls.Add(btnPreview, 5, 0);
 
             gridPending = new DataGridView
             {
@@ -438,7 +442,7 @@ namespace ZKAttendanceCleaner
             RefreshPendingCount();
         }
 
-        private void ScanTargets()
+        private void ScanTargets(Action after = null)
         {
             var targets = Targets();
             if (targets.Count == 0) { MessageBox.Show("没有可用的目标设备", "提示"); return; }
@@ -474,8 +478,42 @@ namespace ZKAttendanceCleaner
                     lblStatus.Text = "设备缺失 " + missing + " / " + _pending.Count + " 人";
                     lblStatus.ForeColor = Skin.Success;
                     RefreshPendingCount();
+                    if (after != null) after();
                 });
             });
+        }
+
+        private void PreviewUpload()
+        {
+            if (_pending.Count == 0) { MessageBox.Show("待上传清单为空，请先加入人员。", "上传预演"); return; }
+            if (!_scanDone)
+            {
+                lblStatus.Text = "上传预演：正在读取设备已有人员…";
+                ScanTargets(ShowUploadPreview);
+                return;
+            }
+            ShowUploadPreview();
+        }
+
+        private void ShowUploadPreview()
+        {
+            var selected = _pending.Where(x => x.Selected).ToList();
+            if (selected.Count == 0) { MessageBox.Show("没有勾选人员，无法预演。", "上传预演"); return; }
+            var targets = Targets();
+            var existing = selected.Count(x => x.OnDevice);
+            var missing = selected.Count - existing;
+            var withFp = selected.Sum(x => x.LocalFingerprintCount);
+            var withoutFp = selected.Count(x => x.LocalFingerprintCount <= 0);
+            var modelWarn = targets.Any(d => string.IsNullOrWhiteSpace(d.Model)) || targets.Count > 1;
+            var text = "目标设备：" + (targets.Count == 0 ? "无" : string.Join("、", targets.Select(d => d.Display).ToArray())) +
+                "\n勾选人员：" + selected.Count + " 人" +
+                "\n设备已有：" + existing + " 人" +
+                "\n设备缺失：" + missing + " 人" +
+                "\n预期写入人员：" + (chkOnlyMissing.Checked ? missing : selected.Count) + " 人" +
+                "\n带本地指纹人员：" + (selected.Count - withoutFp) + " 人，共 " + withFp + " 枚" +
+                "\n无本地指纹人员：" + withoutFp + " 人" +
+                (modelWarn ? "\n\n注意：目标包含多台或型号未知的设备，指纹模板跨型号可能失败；失败会逐枚记录，不会阻断人员写入。" : "");
+            MessageBox.Show(text, "上传预演", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void StartUpload()
@@ -597,22 +635,12 @@ namespace ZKAttendanceCleaner
 
         private void SafeLog(string text)
         {
-            try
-            {
-                if (IsDisposed) return;
-                BeginInvoke((Action)(() => Log(text)));
-            }
-            catch { }
+            UiThread.Post(this, () => Log(text));
         }
 
         private void SafeInvoke(Action action)
         {
-            try
-            {
-                if (IsDisposed) return;
-                BeginInvoke(action);
-            }
-            catch { }
+            UiThread.Post(this, action);
         }
 
         private class UploadResult

@@ -257,8 +257,7 @@ namespace ZKAttendanceCleaner.Ui
 
         private static string FormatVersion(Version v)
         {
-            if (v == null) return "0.0.0";
-            return v.Revision > 0 ? v.ToString() : v.ToString(3);
+            return Core.UpdateService.FormatVersion(v);
         }
     }
 }

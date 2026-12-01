@@ -410,22 +410,13 @@ namespace ZKAttendanceCleaner
             using (var dlg = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "待删人员清单.csv" })
             {
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                var sb = new StringBuilder();
-                sb.AppendLine("设备,IP,工号,名单姓名,卡号,设备内姓名,登记号,预检结论");
+                var rows = new List<string[]>();
                 foreach (var it in _view)
-                {
-                    sb.AppendLine(string.Join(",", Csv(it.Device), Csv(it.Ip), Csv(it.EmpId), Csv(it.StaffName),
-                        Csv(it.CardNo), Csv(it.DeviceUserName), Csv(it.Enroll), Csv(it.Status)));
-                }
-                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+                    rows.Add(new[] { CsvUtil.Escape(it.Device), CsvUtil.Escape(it.Ip), CsvUtil.Escape(it.EmpId), CsvUtil.Escape(it.StaffName),
+                        CsvUtil.Escape(it.CardNo), CsvUtil.Escape(it.DeviceUserName), CsvUtil.Escape(it.Enroll), CsvUtil.Escape(it.Status) });
+                CsvUtil.WriteFile(dlg.FileName, "设备,IP,工号,名单姓名,卡号,设备内姓名,登记号,预检结论", rows);
                 MessageBox.Show(this, "已导出：" + dlg.FileName, "导出");
             }
-        }
-
-        private static string Csv(string v)
-        {
-            v = v ?? "";
-            return "\"" + v.Replace("\"", "\"\"") + "\"";
         }
     }
 }

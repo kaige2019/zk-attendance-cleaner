@@ -514,14 +514,17 @@ namespace ZKAttendanceCleaner.Core
         {
             var dir = Logger.LogDirectory;
             var file = Path.Combine(dir, "result-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
-            var sb = new StringBuilder();
-            sb.AppendLine("时间,设备,工号,姓名,类型,匹配方式,说明");
+            var rows = new List<string[]>();
             foreach (var i in items)
             {
-                sb.AppendFormat("{0:yyyy-MM-dd HH:mm:ss},{1},{2},{3},{4},{5},\"{6}\"\r\n",
-                    i.Time, i.Device, i.EmpId, i.Name, i.ResultType, i.MatchType, i.Message.Replace("\"", "'"));
+                rows.Add(new[]
+                {
+                    CsvUtil.Escape(i.Time.ToString("yyyy-MM-dd HH:mm:ss")), CsvUtil.Escape(i.Device),
+                    CsvUtil.Escape(i.EmpId), CsvUtil.Escape(i.Name), CsvUtil.Escape(i.ResultType),
+                    CsvUtil.Escape(i.MatchType), CsvUtil.Escape(i.Message)
+                });
             }
-            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
+            CsvUtil.WriteFile(file, "时间,设备,工号,姓名,类型,匹配方式,说明", rows);
             return file;
         }
     }

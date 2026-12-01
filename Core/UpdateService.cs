@@ -57,6 +57,12 @@ namespace ZKAttendanceCleaner.Core
             }
         }
 
+        public static string FormatVersion(Version v)
+        {
+            if (v == null) return "0.0.0";
+            return v.Revision > 0 ? v.ToString() : v.ToString(3);
+        }
+
         /// <summary>把用户填的升级源归一成 owner/repo。</summary>
         public static string NormalizeRepo(string source)
         {

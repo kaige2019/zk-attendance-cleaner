@@ -126,11 +126,10 @@ namespace ZKAttendanceCleaner
             })
             {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                var sb = new StringBuilder();
-                sb.AppendLine("登记号,姓名,权限,启用");
+                var rows = new List<string[]>();
                 foreach (var u in _users)
-                    sb.AppendLine(string.Join(",", u.EnrollNumber, "\"" + (u.Name ?? "").Replace("\"", "'") + "\"", u.Privilege, u.Enabled ? "是" : "否"));
-                File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+                    rows.Add(new[] { CsvUtil.Escape(u.EnrollNumber), CsvUtil.Escape(u.Name), CsvUtil.Escape(u.Privilege), CsvUtil.Escape(u.Enabled ? "是" : "否") });
+                CsvUtil.WriteFile(dlg.FileName, "登记号,姓名,权限,启用", rows);
                 MessageBox.Show("已导出：" + dlg.FileName);
             }
         }

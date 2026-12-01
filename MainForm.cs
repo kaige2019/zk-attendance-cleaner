@@ -99,7 +99,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.5.0";
+            Text = "中控考勤门禁批量管理平台 v2.6.0";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -441,6 +441,7 @@ namespace ZKAttendanceCleaner
             btnConnectSelected = MakePrimaryButton("全选连接", 104, BtnConnectSelected_Click);
             btnStatsSelected = MakeButton("读取统计", 100, BtnStatsSelected_Click);
             btnUploadUsers = MakeButton("上传人员到设备", 132, BtnUploadUsers_Click);
+            var btnMatrix = MakeButton("人员差异矩阵", 124, BtnMatrix_Click);
             btnReadInfo = MakeButton("人员清单", 96, BtnReadInfo_Click);
             btnTestConn = MakeButton("连接测试", 96, BtnTestConn_Click);
             btnAddDevice = MakeButton("新增设备", 96, BtnAddDevice_Click);
@@ -448,7 +449,7 @@ namespace ZKAttendanceCleaner
             btnSaveDevices = MakeButton("保存列表", 96, BtnSaveDevices_Click);
             btnPanel.Controls.AddRange(new Control[]
             {
-                btnSelectAll, btnUnselectAll, btnConnectSelected, btnStatsSelected, btnUploadUsers, btnReadInfo,
+                btnSelectAll, btnUnselectAll, btnConnectSelected, btnStatsSelected, btnUploadUsers, btnMatrix, btnReadInfo,
                 btnTestConn, btnAddDevice, btnRemoveDevice, btnSaveDevices
             });
             // 进度条与状态放到按钮行末尾
@@ -532,6 +533,8 @@ namespace ZKAttendanceCleaner
             miUsers.Click += (s, e) => BtnReadInfo_Click(null, null);
             var miFinger = new ToolStripMenuItem("备份指纹到本地库");
             miFinger.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) BackupFingerprints(d); };
+            var miMatrix = new ToolStripMenuItem("人员差异矩阵");
+            miMatrix.Click += (s, e) => BtnMatrix_Click(null, null);
             var miPing = new ToolStripMenuItem("Ping 测试");
             miPing.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) PingDevice(d); };
             var miDiag = new ToolStripMenuItem("查看连接诊断");
@@ -542,7 +545,7 @@ namespace ZKAttendanceCleaner
                 MessageBox.Show(string.IsNullOrEmpty(d.LastError) ? ("当前状态：" + d.State) : d.LastError, "连接诊断 - " + d.Display,
                     MessageBoxButtons.OK, d.State == "已连接" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             };
-            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miFinger, miPing, miDiag });
+            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miFinger, miMatrix, miPing, miDiag });
             deviceMenu.Items.Add(new ToolStripSeparator());
             var miSelectAllDevices = new ToolStripMenuItem("全选设备");
             miSelectAllDevices.Click += (s, e) => BtnSelectAll_Click(null, null);
@@ -861,7 +864,7 @@ namespace ZKAttendanceCleaner
             var tip = new Label
             {
                 Dock = DockStyle.Fill,
-                Text = "提示：指纹 / 人脸模板无法通过本工具上传，需要在设备上现场录入；本工具负责人员档案（工号、姓名、密码、权限、启用状态）。",
+                Text = "提示：人员档案（工号、姓名、密码、权限、启用状态）可直接上传；本地库有指纹模板时会随人员写入，但跨型号可能不兼容，失败会逐条记录。",
                 Font = Skin.FontUi(9f),
                 ForeColor = Skin.Muted
             };
@@ -1648,8 +1651,7 @@ namespace ZKAttendanceCleaner
 
         private static string FormatVersion(Version v)
         {
-            if (v == null) return "0.0.0";
-            return v.Revision > 0 ? v.ToString() : v.ToString(3);
+            return UpdateService.FormatVersion(v);
         }
 
         private TabPage BuildLogPage()
@@ -1689,7 +1691,7 @@ namespace ZKAttendanceCleaner
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(0) };
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 158));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 150));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 196));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 10));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -1743,7 +1745,7 @@ namespace ZKAttendanceCleaner
                 Font = Skin.FontUi(9f)
             };
             localCard.Controls.Add(lblLocalDb);
-            var localButtons = new Panel { Dock = DockStyle.Bottom, Height = 34 };
+            var localButtons = new Panel { Dock = DockStyle.Bottom, Height = 68 };
             var btnLogs = new FlatButton("删除日志") { Location = new Point(0, 2), Width = 104, Height = 28 };
             btnLogs.Click += (s, e) => { using (var f = new DeleteLogForm()) f.ShowDialog(this); RefreshLocalDbCard(); };
             localButtons.Controls.Add(btnLogs);
@@ -1756,6 +1758,32 @@ namespace ZKAttendanceCleaner
             var btnRefreshDb = new FlatButton("刷新统计") { Location = new Point(240, 2), Width = 100, Height = 28 };
             btnRefreshDb.Click += (s, e) => RefreshLocalDbCard();
             localButtons.Controls.Add(btnRefreshDb);
+
+            var btnBackupDb = new FlatButton("备份数据库") { Location = new Point(0, 36), Width = 104, Height = 28 };
+            btnBackupDb.Click += (s, e) => BackupLocalDb();
+            localButtons.Controls.Add(btnBackupDb);
+            var btnRestoreDb = new FlatButton("恢复数据库") { Location = new Point(114, 36), Width = 104, Height = 28 };
+            btnRestoreDb.Click += (s, e) => RestoreLocalDb();
+            localButtons.Controls.Add(btnRestoreDb);
+            var btnPurgeLogs = new FlatButton("清理旧日志") { Location = new Point(228, 36), Width = 104, Height = 28 };
+            btnPurgeLogs.Click += (s, e) =>
+            {
+                if (MessageBox.Show("将清理 90 天前的删除日志和上传日志，人员与指纹保留。继续？", "清理旧日志",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                var n = LocalStore.PurgeLogs(90);
+                RefreshLocalDbCard();
+                MessageBox.Show(n < 0 ? "清理失败，请查看运行日志。" : "已清理 " + n + " 条旧日志。", "清理旧日志");
+            };
+            localButtons.Controls.Add(btnPurgeLogs);
+            var lblBackupHint = new Label
+            {
+                Text = "备份=单文件数据库；恢复会覆盖当前人员/指纹/日志缓存",
+                AutoSize = true,
+                Location = new Point(342, 42),
+                ForeColor = Skin.Muted,
+                Font = Skin.FontUi(8.5f)
+            };
+            localButtons.Controls.Add(lblBackupHint);
             localCard.Controls.Add(localButtons);
             root.Controls.Add(localCard, 0, 2);
 
@@ -1827,6 +1855,35 @@ namespace ZKAttendanceCleaner
             inner.Controls.Add(arrow, 1, 0);
             row.Controls.Add(inner);
             return row;
+        }
+
+        private void BackupLocalDb()
+        {
+            using (var dlg = new SaveFileDialog
+            {
+                Filter = "SQLite 数据库|*.db",
+                FileName = "zk-local-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".db"
+            })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                var ok = LocalStore.Backup(dlg.FileName);
+                MessageBox.Show(ok ? "已备份到：\n" + dlg.FileName : "备份失败：" + LocalStore.LastError, "本地数据库备份",
+                    MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+        }
+
+        private void RestoreLocalDb()
+        {
+            using (var dlg = new OpenFileDialog { Filter = "SQLite 数据库|*.db|所有文件|*.*" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (MessageBox.Show("恢复会覆盖当前本地库中的人员缓存、指纹和日志，确定继续？", "恢复本地数据库",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+                var ok = LocalStore.Restore(dlg.FileName);
+                RefreshLocalDbCard();
+                MessageBox.Show(ok ? "已恢复本地数据库，当前统计已刷新。" : "恢复失败：" + LocalStore.LastError, "本地数据库恢复",
+                    MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
         }
 
         private void RefreshLocalDbCard()
@@ -2174,6 +2231,21 @@ namespace ZKAttendanceCleaner
             dgvDevices.EndEdit();
             var selected = _devices.Where(d => d.Selected).ToList();
             OpenUploadDialog(selected.Count > 0 ? selected : null);
+        }
+
+        private void BtnMatrix_Click(object sender, EventArgs e)
+        {
+            var staff = _activeStaff == null ? new List<Staff>() : _activeStaff.Where(s => !string.Equals(s.State, "F", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (staff.Count == 0)
+                staff = LocalStore.GetStaff().Where(s => !string.Equals(s.State, "F", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (staff.Count == 0)
+            {
+                MessageBox.Show("还没有在职人员。请先打开左侧「在职人员清单」刷新，或到「数据源」读取名单。", "人员差异矩阵");
+                return;
+            }
+            var devices = _devices.Where(d => d.Enabled).ToList();
+            if (devices.Count == 0) { MessageBox.Show("没有启用的设备。", "人员差异矩阵"); return; }
+            using (var f = new DeviceMatrixForm(staff, devices)) f.ShowDialog(this);
         }
 
         private void DgvDevices_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -3365,9 +3437,7 @@ namespace ZKAttendanceCleaner
 
         private void SafeInvoke(Action action)
         {
-            if (IsDisposed) return;
-            if (InvokeRequired) BeginInvoke(action);
-            else action();
+            UiThread.Post(this, action);
         }
 
         /// <summary>在 STA 线程执行设备操作，超过时限直接放弃等待（防止死 IP 卡住批量任务）。</summary>
