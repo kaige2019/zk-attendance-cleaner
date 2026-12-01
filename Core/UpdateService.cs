@@ -72,15 +72,32 @@ namespace ZKAttendanceCleaner.Core
         /// <summary>最近一次 HTTP 请求失败原因（用于界面提示）。</summary>
         public static string LastHttpError = "";
 
-        /// <summary>查询最新 Release；若仓库没有 Release，则回退到最新 tag。</summary>
+        /// <summary>
+        /// 查询最新 Release：读取最近 30 个 Release，按版本号选最高者，支持跨版本升级；
+        /// 不依赖 GitHub 的 releases/latest 缓存。没有 Release 时回退到最新 tag。
+        /// </summary>
         public static ReleaseInfo GetLatest(string source, string token)
         {
             var repo = NormalizeRepo(source);
             LastHttpError = "";
-            var json = HttpGet("https://api.github.com/repos/" + repo + "/releases/latest", token, "application/vnd.github+json");
-            if (json != null)
+            var listJson = HttpGet("https://api.github.com/repos/" + repo + "/releases?per_page=30", token, "application/vnd.github+json");
+            if (listJson != null)
             {
-                return ParseRelease(json);
+                var ser = new JavaScriptSerializer();
+                var arr = ser.Deserialize<List<Dictionary<string, object>>>(listJson);
+                ReleaseInfo best = null;
+                if (arr != null)
+                {
+                    foreach (var obj in arr)
+                    {
+                        if (obj == null) continue;
+                        if (IsTrue(obj, "draft") || IsTrue(obj, "prerelease")) continue;
+                        var info = ParseReleaseObject(obj);
+                        if (info == null || info.Version == null) continue;
+                        if (best == null || info.Version > best.Version) best = info;
+                    }
+                }
+                if (best != null) return best;
             }
 
             // 没有 release 时用 tags 兜底
@@ -103,11 +120,20 @@ namespace ZKAttendanceCleaner.Core
             throw new Exception("无法读取仓库 " + repo + " 的发布信息" + BuildErrorHint(LastHttpError));
         }
 
+        private static bool IsTrue(Dictionary<string, object> obj, string key)
+        {
+            object v;
+            if (!obj.TryGetValue(key, out v) || v == null) return false;
+            if (v is bool) return (bool)v;
+            bool b;
+            return bool.TryParse(Convert.ToString(v), out b) && b;
+        }
+
         private static string BuildErrorHint(string error)
         {
             var hint = error ?? "";
             if (hint.Contains("401") || hint.Contains("403") || hint.Contains("404"))
-                hint += "。私有仓库必须在下方填写有 repo 权限的访问令牌；令牌可在 https://github.com/settings/tokens 创建（勾选 repo）。";
+                hint += "。无法读取公开的 Release 信息，请确认仓库与 Release 可公开访问。";
             else if (hint.Contains("timed out") || hint.Contains("超时") || hint.Contains("无法解析"))
                 hint += "。可能是网络无法访问 api.github.com，请检查代理/防火墙。";
             return hint.Length > 0 ? "：" + hint : "";
@@ -117,13 +143,20 @@ namespace ZKAttendanceCleaner.Core
         {
             var ser = new JavaScriptSerializer();
             var obj = ser.Deserialize<Dictionary<string, object>>(json);
+            return ParseReleaseObject(obj);
+        }
+
+        private static ReleaseInfo ParseReleaseObject(Dictionary<string, object> obj)
+        {
+            if (obj == null) return null;
             var info = new ReleaseInfo();
             info.Tag = Convert.ToString(obj["tag_name"]);
             info.Name = Convert.ToString(obj["name"]);
             info.Notes = Convert.ToString(obj["body"]);
             info.Version = ParseVersion(info.Tag);
 
-            var assets = obj["assets"] as System.Collections.ArrayList;
+            object assetsObj;
+            var assets = obj.TryGetValue("assets", out assetsObj) ? assetsObj as System.Collections.ArrayList : null;
             if (assets != null)
             {
                 foreach (var a in assets)
@@ -279,9 +312,7 @@ namespace ZKAttendanceCleaner.Core
             {
                 var status = ex.Response as HttpWebResponse;
                 var detail = status != null ? "HTTP " + (int)status.StatusCode : ex.Message;
-                throw new Exception("下载升级包失败（" + detail + "）" +
-                    (detail.Contains("401") || detail.Contains("404")
-                        ? "。私有仓库请填写有 repo 权限的访问令牌。" : ""));
+                throw new Exception("下载升级包失败（" + detail + "）。请检查网络或确认 Release 资产可公开下载。");
             }
 
             using (resp)
