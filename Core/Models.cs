@@ -135,9 +135,32 @@ namespace ZKAttendanceCleaner.Core
     {
         public string EnrollNumber { get; set; } = "";
         public string Name { get; set; } = "";
+        public string CardNo { get; set; } = "";
         public string Password { get; set; } = "";
         public int Privilege { get; set; }
         public bool Enabled { get; set; }
+    }
+
+    /// <summary>从设备下载并保存在本地库的人员档案；密码在库内加密。</summary>
+    public class DevicePerson
+    {
+        public string DeviceKey { get; set; } = "";
+        public string DeviceName { get; set; } = "";
+        public string Ip { get; set; } = "";
+        public string EnrollNumber { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string CardNo { get; set; } = "";
+        public string Password { get; set; } = "";
+        public int Privilege { get; set; }
+        public bool Enabled { get; set; }
+        public DateTime FetchedAt { get; set; }
+
+        public string PrivilegeText
+        {
+            get { return Privilege == 3 ? "管理员" : Privilege == 0 ? "普通" : "权限 " + Privilege; }
+        }
+
+        public string PasswordState { get { return string.IsNullOrEmpty(Password) ? "无" : "有（已加密）"; } }
     }
 
     public class DeviceInfo

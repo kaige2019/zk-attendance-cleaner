@@ -99,7 +99,7 @@ namespace ZKAttendanceCleaner
         {
             _settings = AppSettings.Load();
             _devices = new BindingList<Device>(DeviceStore.Load());
-            Text = "中控考勤门禁批量管理平台 v2.6.0";
+            Text = "中控考勤门禁批量管理平台 v2.7.0";
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1280, 800);
@@ -531,6 +531,10 @@ namespace ZKAttendanceCleaner
             };
             var miUsers = new ToolStripMenuItem("人员清单");
             miUsers.Click += (s, e) => BtnReadInfo_Click(null, null);
+            var miDownload = new ToolStripMenuItem("下载人员到本地");
+            miDownload.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) DownloadDevicePeople(d); };
+            var miLocalPeople = new ToolStripMenuItem("本地设备人员库");
+            miLocalPeople.Click += (s, e) => OpenLocalPeople("");
             var miFinger = new ToolStripMenuItem("备份指纹到本地库");
             miFinger.Click += (s, e) => { var d = GetSelectedDevice(); if (d != null) BackupFingerprints(d); };
             var miMatrix = new ToolStripMenuItem("人员差异矩阵");
@@ -545,7 +549,7 @@ namespace ZKAttendanceCleaner
                 MessageBox.Show(string.IsNullOrEmpty(d.LastError) ? ("当前状态：" + d.State) : d.LastError, "连接诊断 - " + d.Display,
                     MessageBoxButtons.OK, d.State == "已连接" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             };
-            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miFinger, miMatrix, miPing, miDiag });
+            deviceMenu.Items.AddRange(new ToolStripItem[] { miConnect, miStats, miUpload, new ToolStripSeparator(), miUsers, miDownload, miFinger, miLocalPeople, miMatrix, miPing, miDiag });
             deviceMenu.Items.Add(new ToolStripSeparator());
             var miSelectAllDevices = new ToolStripMenuItem("全选设备");
             miSelectAllDevices.Click += (s, e) => BtnSelectAll_Click(null, null);
@@ -1277,6 +1281,15 @@ namespace ZKAttendanceCleaner
                 using (var f = new DeviceUsersForm(dev)) f.ShowDialog(this);
             });
             deviceRow.Controls.Add(btnMaintUsers);
+            var btnDownloadPeople = MakeButton("下载人员到本地", 130, (s, e) =>
+            {
+                var dev = SelectedMaintDevice();
+                if (dev == null) { MessageBox.Show("请先选择设备"); return; }
+                DownloadDevicePeople(dev);
+            });
+            deviceRow.Controls.Add(btnDownloadPeople);
+            var btnLocalPeople = MakeButton("本地人员库", 110, (s, e) => OpenLocalPeople(""));
+            deviceRow.Controls.Add(btnLocalPeople);
 
             var actionRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = true, Padding = new Padding(0, 2, 0, 0) };
             btnMaintClearLog = MakeButton("清空考勤记录", 122, BtnMaintClearLog_Click);
@@ -1894,7 +1907,8 @@ namespace ZKAttendanceCleaner
                 lblLocalDb.ForeColor = Skin.Muted;
                 lblLocalDb.Text = "数据库：data\\zk-local.db（程序目录，便于随程序备份）\r\n" +
                     "人员缓存 " + LocalStore.CountStaff() + " 人 · 指纹 " + LocalStore.CountFingerprints() +
-                    " 枚 · 删除日志 " + LocalStore.CountDeleteLogs() + " 条 · 上传日志 " + LocalStore.CountUploadLogs() + " 条";
+                    " 枚 · 删除日志 " + LocalStore.CountDeleteLogs() + " 条 · 上传日志 " + LocalStore.CountUploadLogs() + " 条\r\n" +
+                    "设备人员 " + LocalStore.CountDevicePeople() + " 人（按设备下载，可在设备维护页打开本地人员库）";
             }
             else
             {
@@ -2643,6 +2657,75 @@ namespace ZKAttendanceCleaner
                         (string.IsNullOrEmpty(msg) ? "" : "\n" + msg), "指纹备份");
                 });
             });
+        }
+
+        /// <summary>把设备全部人员档案（工号/姓名/密码/权限/启用）下载到本地 SQLite，按设备整批替换。</summary>
+        private void DownloadDevicePeople(Device dev)
+        {
+            if (_busy) { MessageBox.Show("当前正在执行设备任务，请稍候。", "提示"); return; }
+            _busy = true;
+            ShowHeaderStatus("正在下载 " + dev.Display + " 的人员…");
+            Task.Run(() =>
+            {
+                int total = 0;
+                int saved = -1;
+                string error = "";
+                try
+                {
+                    var users = ZkDevice.RunSta(() =>
+                    {
+                        ZkDevice zk = null;
+                        try
+                        {
+                            zk = new ZkDevice();
+                            if (!zk.Connect(dev.Ip, dev.Port, dev.CommPassword))
+                                throw new Exception("连接失败，错误码=" + zk.LastErrorCode);
+                            return zk.ListUsers();
+                        }
+                        finally { if (zk != null) zk.Dispose(); }
+                    });
+                    total = users == null ? 0 : users.Count;
+                    if (total > 0) saved = LocalStore.ReplaceDevicePeople(dev, users);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                    Logger.Warn("下载人员失败：" + dev.Display + " " + ex.Message);
+                }
+                SafeInvoke(() =>
+                {
+                    _busy = false;
+                    if (total > 0) dev.UserCount = total;
+                    dgvDevices.Refresh();
+                    RefreshHeaderStatus();
+                    RefreshLocalDbCard();
+                    if (error.Length > 0)
+                    {
+                        MaintLog(dev.Ip + " 下载人员失败：" + error);
+                        MessageBox.Show("下载 " + dev.Display + " 人员失败：\n" + error, "下载人员",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    if (total == 0)
+                    {
+                        MaintLog(dev.Ip + " 未读取到人员，本地缓存未改动");
+                        MessageBox.Show("设备：" + dev.Display + "\n未读取到人员（可能设备为空或读取失败）。\n为避免误清空，本地缓存未改动。",
+                            "下载人员", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    MaintLog(dev.Ip + " 下载人员 " + saved + " 人，已保存到本地库");
+                    Logger.Info("下载人员完成：" + dev.Display + " 读取 " + total + " 人，写入本地 " + saved + " 人");
+                    var r = MessageBox.Show("设备：" + dev.Display + "\n已下载并保存 " + saved + " 人的档案到本地库（工号、姓名、卡号、密码、权限、启用）。\n" +
+                        "密码已加密保存，列表不显示明文。\n\n现在打开本地人员库查看？", "下载人员",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                    if (r == DialogResult.Yes) OpenLocalPeople(dev.Key);
+                });
+            });
+        }
+
+        private void OpenLocalPeople(string deviceKey)
+        {
+            using (var f = new DevicePeopleForm(deviceKey)) f.ShowDialog(this);
         }
 
         private static string PingText(Device dev, int timeoutMs)

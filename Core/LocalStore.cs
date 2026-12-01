@@ -60,6 +60,12 @@ CREATE TABLE IF NOT EXISTS fingerprints(
   flag INTEGER, tmp_data TEXT, tmp_len INTEGER, captured_at TEXT,
   PRIMARY KEY(device_key, enroll, finger_index)
 );
+CREATE TABLE IF NOT EXISTS device_people(
+  device_key TEXT NOT NULL, device_name TEXT, ip TEXT,
+  enroll TEXT NOT NULL, name TEXT, card_no TEXT, password TEXT,
+  privilege INTEGER, enabled INTEGER, fetched_at TEXT,
+  PRIMARY KEY(device_key, enroll)
+);
 CREATE TABLE IF NOT EXISTS delete_log(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   batch_id TEXT, device TEXT, ip TEXT, enroll TEXT, staff_name TEXT,
@@ -72,9 +78,11 @@ CREATE TABLE IF NOT EXISTS upload_log(
 );
 CREATE INDEX IF NOT EXISTS idx_delete_log_time ON delete_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_fingerprint_enroll ON fingerprints(enroll);
+CREATE INDEX IF NOT EXISTS idx_device_people_enroll ON device_people(enroll);
 ";
                             cmd.ExecuteNonQuery();
                         }
+                        EnsureColumn(conn, "device_people", "card_no", "TEXT");
                     }
                     Available = true;
                     _lastError = "";
@@ -90,9 +98,30 @@ CREATE INDEX IF NOT EXISTS idx_fingerprint_enroll ON fingerprints(enroll);
             }
         }
 
-        private static string ConnectionString
+        /// <summary>旧库升级：表已存在但缺新列时补列，避免升级后读取报错。</summary>
+        private static void EnsureColumn(SQLiteConnection conn, string table, string column, string type)
         {
-            get { return "Data Source=" + DbPath + ";Version=3;Pooling=True;Max Pool Size=10;"; }
+            bool exists = false;
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA table_info(" + table + ")";
+                using (var r = cmd.ExecuteReader())
+                    while (r.Read())
+                        if (string.Equals(Convert.ToString(r["name"]), column, StringComparison.OrdinalIgnoreCase))
+                        { exists = true; break; }
+            }
+            if (!exists)
+            {
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = "ALTER TABLE " + table + " ADD COLUMN " + column + " " + type;
+                    cmd.ExecuteNonQuery();
+                }
+            }
+        }
+
+        private static string ConnectionString
+        {            get { return "Data Source=" + DbPath + ";Version=3;Pooling=True;Max Pool Size=10;"; }
         }
 
         private static SQLiteConnection Open()
@@ -177,6 +206,157 @@ VALUES(@id,@name,@card,@state,@leave,@dept,@source,@time)";
             }
             catch (Exception ex) { Logger.Warn("读取本地人员失败：" + ex.Message); }
             return list;
+        }
+
+        /// <summary>用设备当前人员覆盖本地缓存（按设备整批替换）；返回写入人数。</summary>
+        public static int ReplaceDevicePeople(Device dev, IEnumerable<ZkUser> users)
+        {
+            if (dev == null) return 0;
+            var list = (users ?? Enumerable.Empty<ZkUser>())
+                .Where(x => x != null && !string.IsNullOrWhiteSpace(x.EnrollNumber)).ToList();
+            lock (SyncRoot)
+            {
+                using (var conn = Open())
+                using (var tx = conn.BeginTransaction())
+                {
+                    using (var del = conn.CreateCommand())
+                    {
+                        del.Transaction = tx;
+                        del.CommandText = "DELETE FROM device_people WHERE device_key=@key";
+                        del.Parameters.AddWithValue("@key", dev.Key);
+                        del.ExecuteNonQuery();
+                    }
+                    if (list.Count > 0)
+                    {
+                        using (var cmd = conn.CreateCommand())
+                        {
+                            cmd.Transaction = tx;
+                            cmd.CommandText = @"INSERT INTO device_people
+(device_key,device_name,ip,enroll,name,card_no,password,privilege,enabled,fetched_at)
+VALUES(@key,@dname,@ip,@enroll,@name,@card,@pwd,@priv,@enabled,@time)";
+                            var key = cmd.Parameters.Add("@key", DbType.String);
+                            var dname = cmd.Parameters.Add("@dname", DbType.String);
+                            var ip = cmd.Parameters.Add("@ip", DbType.String);
+                            var enroll = cmd.Parameters.Add("@enroll", DbType.String);
+                            var name = cmd.Parameters.Add("@name", DbType.String);
+                            var card = cmd.Parameters.Add("@card", DbType.String);
+                            var pwd = cmd.Parameters.Add("@pwd", DbType.String);
+                            var priv = cmd.Parameters.Add("@priv", DbType.Int32);
+                            var enabled = cmd.Parameters.Add("@enabled", DbType.Int32);
+                            var time = cmd.Parameters.Add("@time", DbType.String);
+                            var now = Now();
+                            foreach (var u in list)
+                            {
+                                key.Value = dev.Key;
+                                dname.Value = dev.Name ?? "";
+                                ip.Value = dev.Ip ?? "";
+                                enroll.Value = u.EnrollNumber.Trim();
+                                name.Value = u.Name ?? "";
+                                card.Value = u.CardNo ?? "";
+                                pwd.Value = Protect(u.Password ?? "");
+                                priv.Value = u.Privilege;
+                                enabled.Value = u.Enabled ? 1 : 0;
+                                time.Value = now;
+                                cmd.ExecuteNonQuery();
+                            }
+                        }
+                    }
+                    tx.Commit();
+                }
+            }
+            Logger.Info("本地数据库已保存设备人员：" + dev.Display + " " + list.Count + " 人");
+            return list.Count;
+        }
+
+        /// <summary>读取本地设备人员；deviceKey 为空则读全部。</summary>
+        public static List<DevicePerson> GetDevicePeople(string deviceKey)
+        {
+            var list = new List<DevicePerson>();
+            try
+            {
+                using (var conn = Open())
+                using (var cmd = conn.CreateCommand())
+                {
+                    bool one = !string.IsNullOrEmpty(deviceKey);
+                    cmd.CommandText = @"SELECT device_key,device_name,ip,enroll,name,card_no,password,privilege,enabled,fetched_at
+FROM device_people" + (one ? " WHERE device_key=@key" : "") + " ORDER BY device_name,device_key,length(enroll),enroll";
+                    if (one) cmd.Parameters.AddWithValue("@key", deviceKey);
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read())
+                            list.Add(new DevicePerson
+                            {
+                                DeviceKey = r.IsDBNull(0) ? "" : r.GetString(0),
+                                DeviceName = r.IsDBNull(1) ? "" : r.GetString(1),
+                                Ip = r.IsDBNull(2) ? "" : r.GetString(2),
+                                EnrollNumber = r.IsDBNull(3) ? "" : r.GetString(3),
+                                Name = r.IsDBNull(4) ? "" : r.GetString(4),
+                                CardNo = r.IsDBNull(5) ? "" : r.GetString(5),
+                                Password = Unprotect(r.IsDBNull(6) ? "" : r.GetString(6)),
+                                Privilege = r.IsDBNull(7) ? 0 : r.GetInt32(7),
+                                Enabled = !r.IsDBNull(8) && r.GetInt32(8) != 0,
+                                FetchedAt = ParseTime(r.IsDBNull(9) ? "" : r.GetString(9))
+                            });
+                }
+            }
+            catch (Exception ex) { Logger.Warn("读取本地设备人员失败：" + ex.Message); }
+            return list;
+        }
+
+        /// <summary>本地人员库表格：密码只显示“有/无”，不输出明文。</summary>
+        public static DataTable GetDevicePeopleTable(string deviceKey)
+        {
+            var table = new DataTable();
+            table.Columns.Add("设备", typeof(string));
+            table.Columns.Add("IP", typeof(string));
+            table.Columns.Add("工号", typeof(string));
+            table.Columns.Add("姓名", typeof(string));
+            table.Columns.Add("卡号", typeof(string));
+            table.Columns.Add("权限", typeof(string));
+            table.Columns.Add("启用", typeof(string));
+            table.Columns.Add("密码", typeof(string));
+            table.Columns.Add("下载时间", typeof(string));
+            foreach (var p in GetDevicePeople(deviceKey))
+                table.Rows.Add(
+                    string.IsNullOrEmpty(p.DeviceName) ? p.DeviceKey : p.DeviceName,
+                    p.Ip, p.EnrollNumber, p.Name, p.CardNo, p.PrivilegeText,
+                    p.Enabled ? "启用" : "禁用", p.PasswordState,
+                    p.FetchedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            return table;
+        }
+
+        /// <summary>本地人员库按设备汇总。</summary>
+        public static DataTable GetDevicePeopleSummary()
+        {
+            var table = new DataTable();
+            table.Columns.Add("device_key", typeof(string));
+            table.Columns.Add("device_label", typeof(string));
+            table.Columns.Add("count", typeof(int));
+            table.Columns.Add("last_time", typeof(string));
+            try
+            {
+                using (var conn = Open())
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.CommandText = @"SELECT device_key,MAX(device_name),MAX(ip),COUNT(*),MAX(fetched_at)
+FROM device_people GROUP BY device_key ORDER BY MAX(device_name),device_key";
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read())
+                        {
+                            var name = r.IsDBNull(1) ? "" : r.GetString(1);
+                            var ip = r.IsDBNull(2) ? "" : r.GetString(2);
+                            var label = (string.IsNullOrEmpty(name) ? "未命名设备" : name) + " (" + ip + ")";
+                            table.Rows.Add(r.IsDBNull(0) ? "" : r.GetString(0), label, r.IsDBNull(3) ? 0 : r.GetInt32(3),
+                                r.IsDBNull(4) ? "" : r.GetString(4));
+                        }
+                }
+            }
+            catch (Exception ex) { Logger.Warn("读取本地设备汇总失败：" + ex.Message); }
+            return table;
+        }
+
+        public static int CountDevicePeople()
+        {
+            return Count("device_people");
         }
 
         public static int SaveFingerprints(IEnumerable<FingerprintTemplate> items)

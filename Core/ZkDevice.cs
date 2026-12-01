@@ -113,6 +113,9 @@ namespace ZKAttendanceCleaner.Core
                 var u = new ZkUser();
                 u.EnrollNumber = enroll;
                 u.Name = SanitizeName(FixNameEncoding(name));
+                string card = "";
+                try { _zk.GetStrCardNumber(out card); } catch { card = ""; }
+                u.CardNo = string.Equals(card, "0", StringComparison.Ordinal) ? "" : (card ?? "").Trim();
                 u.Password = pwd;
                 u.Privilege = privilege;
                 u.Enabled = enabled;
